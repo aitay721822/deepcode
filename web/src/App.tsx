@@ -1,5 +1,6 @@
-import { createRouter, RouterProvider, stringifySearchWith } from '@tanstack/react-router'
+import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { MotionConfig } from 'motion/react'
+import { stringSearch } from './lib/routerSearch'
 import { routeTree } from './routeTree.gen'
 import type { AskMode } from './types/repo/chat'
 
@@ -9,9 +10,7 @@ const router = createRouter({
   caseSensitive: true, // /Login is not /login
   // A new page starts at the top (a replace, or resetScroll: false, stays put); Back and Forward return where the reader was.
   scrollRestoration: true,
-  // Query values stay the strings the address holds: the default reads them as JSON, and would write ?page="123".
-  parseSearch: (search) => Object.fromEntries(new URLSearchParams(search)),
-  stringifySearch: stringifySearchWith(String),
+  ...stringSearch,
 })
 
 declare module '@tanstack/react-router' {

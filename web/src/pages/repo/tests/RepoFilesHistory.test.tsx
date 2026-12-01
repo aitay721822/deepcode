@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { getFile, listFiles, searchSymbols } from '../../../api/repo/code'
 import { getWiki } from '../../../api/repo/wiki'
+import { stringSearch } from '../../../lib/routerSearch'
 import { Route } from '../../routes/repos/$id.index'
 import { useRepo } from '../../useRepo'
 
@@ -74,7 +75,7 @@ it('restores the Files tab and symbol search after going back from a result', as
     path: '/repos/$id/',
     getParentRoute: () => root,
   } as Parameters<typeof Route.update>[0])
-  const router = createRouter({ routeTree: root.addChildren([repoRoute]), history })
+  const router = createRouter({ routeTree: root.addChildren([repoRoute]), history, ...stringSearch })
   render(<RouterProvider router={router} />)
 
   fireEvent.click(await screen.findByRole('link', { name: 'Details' }))
@@ -84,12 +85,12 @@ it('restores the Files tab and symbol search after going back from a result', as
   const input = (await screen.findByRole('textbox', { name: '搜尋 Symbol' })) as HTMLInputElement
   expect(window.location.hash).toBe('#h-details')
   input.focus()
-  fireEvent.change(input, { target: { value: 'main' } })
-  await waitFor(() => expect(window.location.search).toContain('symbol=main'))
-  fireEvent.change(input, { target: { value: 'maXin', selectionStart: 3, selectionEnd: 3 } })
-  await waitFor(() => expect(window.location.search).toContain('symbol=maXin'))
-  expect(input.selectionStart).toBe(3)
-  expect(input.selectionEnd).toBe(3)
+  fireEvent.change(input, { target: { value: '13' } })
+  await waitFor(() => expect(window.location.search).toContain('symbol=13'))
+  fireEvent.change(input, { target: { value: '123', selectionStart: 2, selectionEnd: 2 } })
+  await waitFor(() => expect(window.location.search).toContain('symbol=123'))
+  expect(input.selectionStart).toBe(2)
+  expect(input.selectionEnd).toBe(2)
   expect(window.location.hash).toBe('#h-details')
   fireEvent.click(await screen.findByRole('button', { name: /main\.go:1/ }))
   expect(await screen.findByRole('heading', { name: 'main.go' })).toBeTruthy()
@@ -99,6 +100,6 @@ it('restores the Files tab and symbol search after going back from a result', as
   await waitFor(() => expect(window.location.search).not.toContain('file='))
   await waitFor(() => expect(filesTab.getAttribute('aria-selected')).toBe('true'))
   expect(window.location.hash).toBe('#h-details')
-  expect(input.value).toBe('maXin')
+  expect(input.value).toBe('123')
   expect(await screen.findByRole('button', { name: /main\.go:1/ })).toBeTruthy()
 })
