@@ -7,7 +7,7 @@ import { SessionProvider } from '../SessionProvider'
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
-  useLocation: () => ({ pathname: '/repo/private', searchStr: '' }),
+  useLocation: () => ({ pathname: '/repo/private', href: '/repo/private' }),
 }))
 vi.mock('../../../api/auth', () => ({ getMe: vi.fn(), logout: vi.fn() }))
 const navigate = vi.fn()

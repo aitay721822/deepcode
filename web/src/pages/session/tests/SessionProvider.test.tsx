@@ -6,7 +6,7 @@ import { useSession } from '../session'
 
 const { navigate, location } = vi.hoisted(() => ({
   navigate: vi.fn(),
-  location: { pathname: '/', searchStr: '' },
+  location: { pathname: '/', href: '/' },
 }))
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigate,
@@ -45,6 +45,7 @@ afterEach(() => {
 
 function setup(failure?: 'network' | 'server' | 'empty', pathname = '/') {
   location.pathname = pathname
+  location.href = pathname
   const fetch = vi
     .fn()
     .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'admin', username: 'admin', permissions: [] })))
