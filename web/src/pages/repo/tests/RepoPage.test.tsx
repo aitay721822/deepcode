@@ -139,7 +139,10 @@ it.each([
     await act(async () => fireEvent.click(file))
 
     expect(navigate).toHaveBeenCalledWith(
-      expect.objectContaining({ search: { page: 'overview', file: 'main.go', L: undefined }, resetScroll: desktop }),
+      expect.objectContaining({
+        search: { page: 'overview', tab: 'files', file: 'main.go', L: undefined, s: undefined },
+        resetScroll: desktop,
+      }),
     )
     expect(screen.getByText('Overview article')).toBeTruthy()
     expect.soft(scrolls).toEqual([])
@@ -206,17 +209,18 @@ it('reveals the same symbol again after the code pane was scrolled away', async 
     },
   ])
   const { rerender } = open({ file: 'main.go' })
-  navigate.mockImplementationOnce(({ search = {} }) => rerender(<RepoPage id="r1" search={search} />))
+  navigate.mockImplementation(({ search = {} }) => rerender(<RepoPage id="r1" search={search} />))
   const code = await screen.findByRole('region', { name: 'main.go' })
   code.style.lineHeight = '20px' // jsdom does not load the pane's Tailwind styles
 
   fireEvent.change(screen.getByRole('textbox', { name: '搜尋 Symbol' }), { target: { value: 'main' } })
   const symbol = await screen.findByRole('button', { name: /main\.go:15/ })
+  navigate.mockClear()
   fireEvent.click(symbol)
   expect(code.scrollTop).toBe(220)
 
   code.scrollTop = 0
-  rerender(<RepoPage id="r1" search={{ file: 'main.go', L: '15-17' }} />)
+  rerender(<RepoPage id="r1" search={{ file: 'main.go', L: '15-17', symbol: 'main' }} />)
   expect(code.scrollTop).toBe(0)
   fireEvent.click(symbol)
   expect(code.scrollTop).toBe(220)
