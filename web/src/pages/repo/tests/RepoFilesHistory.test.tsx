@@ -16,6 +16,7 @@ vi.mock('../search/useChatModel', () => ({ useChatModel: () => ({ ready: true })
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
 })
 
 it('restores the Files tab and symbol search after going back from a result', async () => {
@@ -55,7 +56,7 @@ it('restores the Files tab and symbol search after going back from a result', as
     commitSha: 'abc',
     indexedAt: '',
     status: 'ready',
-    pages: [],
+    pages: [{ slug: 'overview', title: 'Overview', content: '## Details', citations: [] }],
   })
   vi.mocked(listFiles).mockResolvedValue([{ path: 'main.go', language: 'go', lines: 1, size: 12 }])
   vi.mocked(getFile).mockResolvedValue({ path: 'main.go', content: 'package main', language: 'go', commitSha: 'abc' })
@@ -64,6 +65,7 @@ it('restores the Files tab and symbol search after going back from a result', as
   ])
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), addListener: vi.fn() }))
   vi.stubGlobal('scrollTo', vi.fn())
+  HTMLElement.prototype.scrollIntoView = vi.fn()
   window.history.replaceState(null, '', `/repos/${id}`)
   const history = createBrowserHistory()
   const root = createRootRoute()
@@ -75,9 +77,12 @@ it('restores the Files tab and symbol search after going back from a result', as
   const router = createRouter({ routeTree: root.addChildren([repoRoute]), history })
   render(<RouterProvider router={router} />)
 
-  const filesTab = await screen.findByRole('tab', { name: '檔案' })
+  fireEvent.click(await screen.findByRole('link', { name: 'Details' }))
+  await waitFor(() => expect(window.location.hash).toBe('#h-details'))
+  const filesTab = screen.getByRole('tab', { name: '檔案' })
   fireEvent.mouseDown(filesTab, { button: 0 })
   const input = (await screen.findByRole('textbox', { name: '搜尋 Symbol' })) as HTMLInputElement
+  expect(window.location.hash).toBe('#h-details')
   input.focus()
   fireEvent.change(input, { target: { value: 'main' } })
   await waitFor(() => expect(window.location.search).toContain('symbol=main'))
@@ -85,12 +90,15 @@ it('restores the Files tab and symbol search after going back from a result', as
   await waitFor(() => expect(window.location.search).toContain('symbol=maXin'))
   expect(input.selectionStart).toBe(3)
   expect(input.selectionEnd).toBe(3)
+  expect(window.location.hash).toBe('#h-details')
   fireEvent.click(await screen.findByRole('button', { name: /main\.go:1/ }))
   expect(await screen.findByRole('heading', { name: 'main.go' })).toBeTruthy()
+  expect(window.location.hash).toBe('')
 
   history.back()
   await waitFor(() => expect(window.location.search).not.toContain('file='))
   await waitFor(() => expect(filesTab.getAttribute('aria-selected')).toBe('true'))
+  expect(window.location.hash).toBe('#h-details')
   expect(input.value).toBe('maXin')
   expect(await screen.findByRole('button', { name: /main\.go:1/ })).toBeTruthy()
 })

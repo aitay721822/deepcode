@@ -199,6 +199,8 @@ export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
     return navigate({
       ...here,
       search: { page: search.page, tab: t === 'files' ? 'files' : undefined },
+      hash: true,
+      hashScrollIntoView: false,
       replace: true,
       resetScroll: false,
     })
@@ -264,6 +266,8 @@ export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
                     navigate({
                       ...here,
                       search: { ...search, symbol: symbol || undefined },
+                      hash: true,
+                      hashScrollIntoView: false,
                       replace: true,
                       resetScroll: false,
                     })
