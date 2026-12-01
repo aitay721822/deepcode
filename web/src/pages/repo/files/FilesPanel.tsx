@@ -24,6 +24,8 @@ export function FilesPanel({
   onOpen: (path: string, start?: number, end?: number) => void
 }) {
   const { data: files, error, reload } = useApi(`${repo.id}:${snapshot}`, () => listFiles(repo.id, snapshot))
+  const [input, setInput] = useState(query)
+  useEffect(() => setInput(query), [query])
   const [term, setTerm] = useState('')
   useEffect(() => {
     const t = setTimeout(() => setTerm(query.trim()), 200) // debounce typing
@@ -40,10 +42,13 @@ export function FilesPanel({
         className="mb-3 h-8 font-mono md:text-[12.5px]"
         autoCapitalize="none"
         spellCheck={false}
-        value={query}
+        value={input}
         placeholder="搜尋 Symbol"
         aria-label="搜尋 Symbol"
-        onChange={(e) => onQueryChange(e.target.value)}
+        onChange={(e) => {
+          setInput(e.target.value)
+          onQueryChange(e.target.value)
+        }}
       />
       {term && symbols?.length ? (
         <ul>

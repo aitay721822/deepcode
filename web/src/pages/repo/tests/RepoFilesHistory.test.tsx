@@ -77,13 +77,20 @@ it('restores the Files tab and symbol search after going back from a result', as
 
   const filesTab = await screen.findByRole('tab', { name: '檔案' })
   fireEvent.mouseDown(filesTab, { button: 0 })
-  fireEvent.change(await screen.findByRole('textbox', { name: '搜尋 Symbol' }), { target: { value: 'main' } })
+  const input = (await screen.findByRole('textbox', { name: '搜尋 Symbol' })) as HTMLInputElement
+  input.focus()
+  fireEvent.change(input, { target: { value: 'main' } })
+  await waitFor(() => expect(window.location.search).toContain('symbol=main'))
+  fireEvent.change(input, { target: { value: 'maXin', selectionStart: 3, selectionEnd: 3 } })
+  await waitFor(() => expect(window.location.search).toContain('symbol=maXin'))
+  expect(input.selectionStart).toBe(3)
+  expect(input.selectionEnd).toBe(3)
   fireEvent.click(await screen.findByRole('button', { name: /main\.go:1/ }))
   expect(await screen.findByRole('heading', { name: 'main.go' })).toBeTruthy()
 
   history.back()
   await waitFor(() => expect(window.location.search).not.toContain('file='))
   await waitFor(() => expect(filesTab.getAttribute('aria-selected')).toBe('true'))
-  expect((screen.getByRole('textbox', { name: '搜尋 Symbol' }) as HTMLInputElement).value).toBe('main')
+  expect(input.value).toBe('maXin')
   expect(await screen.findByRole('button', { name: /main\.go:1/ })).toBeTruthy()
 })
