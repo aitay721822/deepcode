@@ -32,13 +32,13 @@ import { WikiArticle } from './wiki/WikiArticle'
 import { WikiNav } from './wiki/WikiNav'
 import { WikiPlaceholder } from './wiki/WikiPlaceholder'
 
-type Tab = 'wiki' | 'files'
 const LEFT_RAIL_MEDIA = '(min-width: 900px)'
 const RIGHT_RAIL_MEDIA = '(min-width: 1240px)'
 
-/** ?page= the selected wiki page; ?file= a file, L= its lines (5-9), s= the snapshot it is read at (links made before wiki
+/** ?page= the selected wiki page; ?tab=files shows the file browser and ?symbol= its filter.
+ * ?file= a file, L= its lines (5-9), s= the snapshot it is read at (links made before wiki
  * citations opened in the drawer: nothing writes it now). */
-type RepoSearch = { page?: string; file?: string; L?: string; s?: string }
+type RepoSearch = { page?: string; tab?: string; symbol?: string; file?: string; L?: string; s?: string }
 type FileReveal = { repoId: string; path: string; lines: string | undefined; opener: Element | null; ready?: true }
 
 function MobileControls({ initiallyOpen, hostRef }: { initiallyOpen: boolean; hostRef: Ref<HTMLDivElement> }) {
@@ -149,8 +149,7 @@ export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
       main.current?.focus({ preventScroll: true })
     }
   }, [reveal])
-  const [tab, setTab] = useState<Tab>(file ? 'files' : 'wiki')
-  useEffect(() => setTab(file ? 'files' : 'wiki'), [file]) // follow back/forward too
+  const tab = file || search.tab === 'files' ? 'files' : 'wiki'
   const [toc, setToc] = useState<TocItem[]>([])
   // What the drawer shows (openCitation); kept once it closes, while the drawer slides out. opener, the chip or file
   // that opened it, takes focus back on close: with no Dialog.Trigger, Radix would leave it on the body.
@@ -190,13 +189,21 @@ export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
     }
     return navigate({
       ...here,
-      search: { page: search.page, file: path, L: lines },
+      search: { ...search, file: path, L: lines, s: undefined },
       resetScroll: !singleColumn,
     })
   }
   const changeTab = (t: string) => {
-    if (t === 'wiki' && file) navigate({ ...here, search: { page: search.page } })
-    else setTab(t as Tab)
+    if (t === tab) return
+    if (t === 'wiki' && file) return navigate({ ...here, search: { page: search.page } })
+    return navigate({
+      ...here,
+      search: { page: search.page, tab: t === 'files' ? 'files' : undefined },
+      hash: true,
+      hashScrollIntoView: false,
+      replace: true,
+      resetScroll: false,
+    })
   }
   // A wiki citation, or a file of the page, opens in the drawer over the page, which keeps its place, at the wiki's
   // snapshot, which trails the published one while the next wiki is written.
@@ -250,7 +257,23 @@ export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
                 />
               </TabsContent>
               <TabsContent value="files">
-                <FilesPanel repo={repo} snapshot={ready.id} active={file} onOpen={openFile} />
+                <FilesPanel
+                  repo={repo}
+                  snapshot={ready.id}
+                  active={file}
+                  query={search.symbol ?? ''}
+                  onQueryChange={(symbol) =>
+                    navigate({
+                      ...here,
+                      search: { ...search, symbol: symbol || undefined },
+                      hash: true,
+                      hashScrollIntoView: false,
+                      replace: true,
+                      resetScroll: false,
+                    })
+                  }
+                  onOpen={openFile}
+                />
               </TabsContent>
             </Tabs>
           )}
