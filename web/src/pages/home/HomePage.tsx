@@ -36,7 +36,8 @@ export function HomePage() {
   const input = useRef<HTMLInputElement>(null)
 
   const soleGitLabId = servers?.length === 1 && servers[0].kind === 'gitlab' ? servers[0].id : undefined
-  const target = importer ? parseTarget(query, !!(serverId || soleGitLabId)) : null
+  const defaultTarget = importer ? parseTarget(query, !!serverId) : null
+  const target = defaultTarget ?? (importer && soleGitLabId ? parseTarget(query, true) : null)
   const q = query
     .trim()
     .toLowerCase()
@@ -82,7 +83,7 @@ export function HomePage() {
             className="mx-auto flex max-w-[640px] flex-wrap justify-center gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              if (target) add()
+              if (target && (defaultTarget || !shown?.length)) add()
               else if (shown?.[0]) navigate({ to: '/repos/$id', params: { id: shown[0].id } })
             }}
           >

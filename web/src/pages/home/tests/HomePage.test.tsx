@@ -2,35 +2,34 @@ import { useNavigate } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { ServerOption } from '../../../types/repo/repo'
+import type { Repo, ServerOption } from '../../../types/repo/repo'
 import { HomePage } from '../HomePage'
 
-vi.mock(import('@tanstack/react-router'), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useNavigate: vi.fn(),
-}))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: vi.fn() }))
 vi.mock('../../Frame', () => ({ Frame: ({ children }: { children: ReactNode }) => children }))
 vi.mock('../../session/session', () => ({ useSession: () => ({ can: () => true }) }))
+vi.mock('../RepoCard', () => ({ RepoCard: ({ repo }: { repo: Repo }) => `${repo.owner}/${repo.name}` }))
 
 const gitLab: ServerOption = { id: 'gitlab-id', name: 'GitLab', kind: 'gitlab', baseUrl: 'https://gitlab.example' }
 const gitHub: ServerOption = { id: 'github-id', name: 'GitHub', kind: 'github', baseUrl: 'https://github.com' }
 const path = 'group/subgroup/project'
 
-async function openHome(servers: ServerOption[], query = path) {
+async function openHome(servers: ServerOption[], query = path, repos: Repo[] = []) {
   const navigate = vi.fn()
   vi.mocked(useNavigate).mockReturnValue(navigate)
   const post = vi.fn(async (_body: unknown) => Response.json({ id: 'imported-id' }, { status: 202 }))
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/api/servers') return Response.json(servers)
     if (url === '/api/repos' && init?.method === 'POST') return post(JSON.parse(String(init.body)))
-    if (url === '/api/repos') return Response.json([])
+    if (url === '/api/repos') return Response.json(repos)
     throw new Error(`Unexpected request: ${url}`)
   })
   await act(async () => {
     render(<HomePage />)
   })
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: query } })
-  return { navigate, post }
+  const input = screen.getByRole('textbox') as HTMLInputElement
+  fireEvent.change(input, { target: { value: query } })
+  return { input, navigate, post }
 }
 
 afterEach(() => {
@@ -44,6 +43,32 @@ it('imports a bare subgroup path against the sole GitLab server without a picker
   fireEvent.click(screen.getByRole('button', { name: `新增 ${path}` }))
   await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/repos/$id', params: { id: 'imported-id' } }))
   expect(post).toHaveBeenCalledExactlyOnceWith({ url: path, serverId: gitLab.id })
+})
+
+it('opens a visible match on form submit while still offering the bare-path import', async () => {
+  const existing: Repo = {
+    id: 'existing-id',
+    owner: 'group/subgroup',
+    name: 'project-tools',
+    url: `${gitLab.baseUrl}/${path}-tools`,
+    provider: 'gitlab',
+    serverId: gitLab.id,
+    serverName: gitLab.name,
+    description: '',
+    stars: 0,
+    defaultBranch: 'main',
+    trackedBranch: '',
+    snapshot: null,
+    job: null,
+    permissions: [],
+  }
+  const { input, navigate, post } = await openHome([gitLab], path, [existing])
+  expect(screen.getByText(`${path}-tools`)).toBeTruthy()
+  expect(screen.getByRole('button', { name: `新增 ${path}` })).toBeTruthy()
+  if (!input.form) throw new Error('Search form not found')
+  fireEvent.submit(input.form)
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/repos/$id', params: { id: existing.id } }))
+  expect(post).not.toHaveBeenCalled()
 })
 
 it('still lets the backend resolve full URLs by host', async () => {
