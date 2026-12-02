@@ -1,6 +1,6 @@
 import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { MotionConfig } from 'motion/react'
-import { searchCodecs } from './lib/searchCodecs'
+import { stringSearch } from './lib/routerSearch'
 import { routeTree } from './routeTree.gen'
 import type { AskMode } from './types/repo/chat'
 
@@ -10,7 +10,7 @@ const router = createRouter({
   caseSensitive: true, // /Login is not /login
   // A new page starts at the top (a replace, or resetScroll: false, stays put); Back and Forward return where the reader was.
   scrollRestoration: true,
-  ...searchCodecs,
+  ...stringSearch,
 })
 
 declare module '@tanstack/react-router' {

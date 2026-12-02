@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { searchCodecs } from '../../../lib/searchCodecs'
+import { stringSearch } from '../../../lib/routerSearch'
 import { queryParams } from '../../../lib/url'
 import { LoginPage } from '../LoginPage'
 import { SessionProvider } from '../SessionProvider'
@@ -46,7 +46,7 @@ it('returns to the Wiki heading URL after signing in', async () => {
     component: () => <LoginPage next={useSearch({ strict: false }).next} />,
   })
   const history = createMemoryHistory({ initialEntries: [wikiUrl] })
-  const router = createRouter({ routeTree: root.addChildren([wikiRoute, loginRoute]), history, ...searchCodecs })
+  const router = createRouter({ routeTree: root.addChildren([wikiRoute, loginRoute]), history, ...stringSearch })
   render(<RouterProvider router={router} />)
 
   fireEvent.change(await screen.findByLabelText('使用者名稱'), { target: { value: 'admin' } })
