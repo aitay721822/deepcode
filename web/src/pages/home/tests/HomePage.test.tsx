@@ -32,18 +32,28 @@ async function openHome(servers: ServerOption[], query = path, repos: Repo[] = [
   return { input, navigate, post }
 }
 
+function submitSearch(input: HTMLInputElement) {
+  if (!input.form) throw new Error('Search form not found')
+  fireEvent.submit(input.form)
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
 
-it('imports a bare subgroup path against the sole GitLab server without a picker', async () => {
-  const { navigate, post } = await openHome([gitLab])
-  expect(screen.queryByRole('combobox')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: `新增 ${path}` }))
-  await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/repos/$id', params: { id: 'imported-id' } }))
-  expect(post).toHaveBeenCalledExactlyOnceWith({ url: path, serverId: gitLab.id })
-})
+it.each(['Add card', 'Enter'])(
+  'imports a bare subgroup path on the sole GitLab server via %s when no repository matches',
+  async (action) => {
+    const { input, navigate, post } = await openHome([gitLab])
+    expect(screen.queryByRole('combobox')).toBeNull()
+    const card = screen.getByRole('button', { name: `新增 ${path}` })
+    if (action === 'Enter') submitSearch(input)
+    else fireEvent.click(card)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/repos/$id', params: { id: 'imported-id' } }))
+    expect(post).toHaveBeenCalledExactlyOnceWith({ url: path, serverId: gitLab.id })
+  },
+)
 
 it('opens a visible match on form submit while still offering the bare-path import', async () => {
   const existing: Repo = {
@@ -65,8 +75,7 @@ it('opens a visible match on form submit while still offering the bare-path impo
   const { input, navigate, post } = await openHome([gitLab], path, [existing])
   expect(screen.getByText(`${path}-tools`)).toBeTruthy()
   expect(screen.getByRole('button', { name: `新增 ${path}` })).toBeTruthy()
-  if (!input.form) throw new Error('Search form not found')
-  fireEvent.submit(input.form)
+  submitSearch(input)
   await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/repos/$id', params: { id: existing.id } }))
   expect(post).not.toHaveBeenCalled()
 })
