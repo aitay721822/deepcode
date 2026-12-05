@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { listBranches, setBranch as setTrackedBranch } from '../../api/repo/repos'
 import { Button } from '../../components/ui/controls/button'
 import { Card } from '../../components/ui/display/card'
+import { LoadError } from '../../components/ui/feedback/load-error'
 import { Spinner } from '../../components/ui/feedback/spinner'
 import type { Repo } from '../../types/repo/repo'
 
@@ -12,10 +13,13 @@ export function BranchCard({ repo, onChanged }: { repo: Repo; onChanged: () => v
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
   const current = repo.trackedBranch
 
   useEffect(() => {
     let live = true
+    setLoadError('')
     setError('')
     setNote('')
     listBranches(repo.id)
@@ -24,11 +28,11 @@ export function BranchCard({ repo, onChanged }: { repo: Repo; onChanged: () => v
         setBranches(r.branches)
         setBranch(r.branches.includes(r.trackedBranch) ? r.trackedBranch : '')
       })
-      .catch((e) => live && setError(e instanceof Error ? e.message : String(e)))
+      .catch((e) => live && setLoadError(e instanceof Error ? e.message : String(e)))
     return () => {
       live = false
     }
-  }, [repo.id])
+  }, [repo.id, attempt])
 
   async function save() {
     setBusy(true)
@@ -72,6 +76,7 @@ export function BranchCard({ repo, onChanged }: { repo: Repo; onChanged: () => v
           {busy ? <Spinner /> : null} 切換
         </Button>
       </div>
+      <LoadError error={loadError} onRetry={() => setAttempt((n) => n + 1)} className="mt-2 mb-0" />
       {note && (
         <p className="mt-2 text-[13px] text-muted-foreground" role="status">
           {note}
