@@ -32,6 +32,7 @@ vi.mock('@tanstack/react-router', () => ({
       </a>
     ),
   ),
+  useLocation: () => ({ hash: '', state: {} }),
   useNavigate: () => navigate,
 }))
 vi.mock('../../Frame', () => ({ Frame: ({ children }: { children: ReactNode }) => children }))

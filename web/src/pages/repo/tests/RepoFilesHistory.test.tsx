@@ -20,7 +20,7 @@ afterEach(() => {
   delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
 })
 
-it('restores the Files tab and symbol search after going back from a result', async () => {
+function openRepo(page?: string) {
   const id = 'kpvfxnyjieu4gmf4qxkhl0h5'
   vi.mocked(useRepo).mockReturnValue({
     data: {
@@ -57,7 +57,10 @@ it('restores the Files tab and symbol search after going back from a result', as
     commitSha: 'abc',
     indexedAt: '',
     status: 'ready',
-    pages: [{ slug: 'overview', title: 'Overview', content: '## Details', citations: [] }],
+    pages: [
+      { slug: 'overview', title: 'Overview', content: '## Details', citations: [] },
+      { slug: 'server', title: 'Server', content: '## Details', citations: [] },
+    ],
   })
   vi.mocked(listFiles).mockResolvedValue([{ path: 'main.go', language: 'go', lines: 1, size: 12 }])
   vi.mocked(getFile).mockResolvedValue({ path: 'main.go', content: 'package main', language: 'go', commitSha: 'abc' })
@@ -66,8 +69,9 @@ it('restores the Files tab and symbol search after going back from a result', as
   ])
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), addListener: vi.fn() }))
   vi.stubGlobal('scrollTo', vi.fn())
-  HTMLElement.prototype.scrollIntoView = vi.fn()
-  window.history.replaceState(null, '', `/repos/${id}`)
+  const scrollIntoView = vi.fn()
+  HTMLElement.prototype.scrollIntoView = scrollIntoView
+  window.history.replaceState(null, '', `/repos/${id}${page ? `?page=${page}` : ''}`)
   const history = createBrowserHistory()
   const root = createRootRoute()
   const repoRoute = Route.update({
@@ -77,8 +81,12 @@ it('restores the Files tab and symbol search after going back from a result', as
   } as Parameters<typeof Route.update>[0])
   const router = createRouter({ routeTree: root.addChildren([repoRoute]), history, ...stringSearch })
   render(<RouterProvider router={router} />)
+  return { history, scrollIntoView }
+}
 
-  fireEvent.click(await screen.findByRole('link', { name: 'Details' }))
+it('restores the Files tab and symbol search after going back from a result', async () => {
+  const { history } = openRepo()
+  fireEvent.click(await screen.findByRole('link', { name: 'Details' }, { timeout: 3000 }))
   await waitFor(() => expect(window.location.hash).toBe('#h-details'))
   const filesTab = screen.getByRole('tab', { name: '檔案' })
   fireEvent.mouseDown(filesTab, { button: 0 })
@@ -102,4 +110,44 @@ it('restores the Files tab and symbol search after going back from a result', as
   expect(window.location.hash).toBe('#h-details')
   expect(input.value).toBe('123')
   expect(await screen.findByRole('button', { name: /main\.go:1/ })).toBeTruthy()
+})
+
+it('restores the Wiki heading after opening a file and switching back to Wiki', async () => {
+  const { history, scrollIntoView } = openRepo('server')
+  fireEvent.click(await screen.findByRole('link', { name: 'Details' }, { timeout: 3000 }))
+  await waitFor(() => expect(window.location.hash).toBe('#h-details'))
+
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '檔案' }), { button: 0 })
+  await screen.findByRole('textbox', { name: '搜尋 Symbol' })
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Wiki' }), { button: 0 })
+  await waitFor(() => expect(window.location.search).toBe('?page=server'))
+  expect(window.location.hash).toBe('#h-details')
+
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '檔案' }), { button: 0 })
+  const input = await screen.findByRole('textbox', { name: '搜尋 Symbol' })
+  fireEvent.change(input, { target: { value: 'main' } })
+  await waitFor(() => expect(window.location.search).toContain('symbol=main'))
+  fireEvent.click(await screen.findByRole('button', { name: /main\.go:1/ }))
+  expect(await screen.findByRole('heading', { name: 'main.go' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Details' })).toBeNull()
+  expect(window.location.hash).toBe('')
+  fireEvent.change(input, { target: { value: 'other' } })
+  await waitFor(() => expect(window.location.search).toContain('symbol=other'))
+
+  history.back()
+  await screen.findByRole('heading', { name: 'Details' })
+  history.forward()
+  await screen.findByRole('heading', { name: 'main.go' })
+  expect(screen.queryByRole('heading', { name: 'Details' })).toBeNull()
+  scrollIntoView.mockClear()
+
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Wiki' }), { button: 0 })
+  const heading = await screen.findByRole('heading', { name: 'Details' })
+  expect(window.location.search).toBe('?page=server')
+  expect(window.location.hash).toBe('#h-details')
+  await waitFor(() => expect(scrollIntoView.mock.instances).toContain(heading))
+
+  fireEvent.click(screen.getByRole('link', { name: 'Overview' }))
+  await screen.findByRole('heading', { name: 'Overview', level: 1 })
+  expect(window.location.hash).toBe('')
 })
