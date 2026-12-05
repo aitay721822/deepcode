@@ -17,7 +17,10 @@ func TestExport(t *testing.T) {
 		{Slug: "1-overview", Title: "Overview", Content: "About it.", Diagram: "flowchart TD\n  n0[a]"},
 		{Slug: "2-router", Title: "Router", Content: "It routes."},
 		{Slug: "2.1-tree", Title: "Tree", Content: "A tree.", Parent: "2-router",
-			Citations: []evidence.Citation{{Path: "src/tree.go", StartLine: 3, EndLine: 9}}},
+			Citations: []evidence.Citation{
+				{Path: "src/tree.go", StartLine: 3, EndLine: 9},
+				{Path: "app/[slug]/tree].go", StartLine: 5, EndLine: 7},
+			}},
 	}}
 	files := Export(w, "github", "https://github.com/o/r")
 	if len(files) != 4 || files[0].Name != "README.md" {
@@ -37,6 +40,9 @@ func TestExport(t *testing.T) {
 	if files[3].Name != "2.1-tree.md" || !strings.Contains(tree, "# Tree\n\nA tree.") ||
 		!strings.Contains(tree, "## Sources") || !strings.Contains(tree, "(https://github.com/o/r/blob/abcdef1234567890/src/tree.go#L3-L9)") {
 		t.Errorf("tree %q: %q", files[3].Name, tree)
+	}
+	if want := `- [app/\[slug\]/tree\].go:5-7](https://github.com/o/r/blob/abcdef1234567890/app/%5Bslug%5D/tree%5D.go#L5-L7)`; !strings.Contains(tree, want) {
+		t.Errorf("tree lacks %q:\n%s", want, tree)
 	}
 	if got := files[2].Name; !slices.Contains([]string{"2-router.md"}, got) {
 		t.Errorf("section file %q", got)
