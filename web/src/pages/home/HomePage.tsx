@@ -35,7 +35,9 @@ export function HomePage() {
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
-  const target = importer ? parseTarget(query, !!serverId) : null
+  const soleGitLabId = servers?.length === 1 && servers[0].kind === 'gitlab' ? servers[0].id : undefined
+  const defaultTarget = importer ? parseTarget(query, !!serverId) : null
+  const target = defaultTarget ?? (importer && soleGitLabId ? parseTarget(query, true) : null)
   const q = query
     .trim()
     .toLowerCase()
@@ -48,7 +50,7 @@ export function HomePage() {
     setBusy(true)
     setError('')
     try {
-      const repo = await importRepo(target, serverId || undefined) // an already imported one comes back as is
+      const repo = await importRepo(target, serverId || (target.includes('://') ? undefined : soleGitLabId))
       navigate({ to: '/repos/$id', params: { id: repo.id } })
     } catch (e) {
       setError((e as Error).message)
@@ -81,7 +83,7 @@ export function HomePage() {
             className="mx-auto flex max-w-[640px] flex-wrap justify-center gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              if (target) add()
+              if (target && (defaultTarget || !shown?.length)) add()
               else if (shown?.[0]) navigate({ to: '/repos/$id', params: { id: shown[0].id } })
             }}
           >
@@ -118,10 +120,8 @@ export function HomePage() {
               </Select>
             )}
           </motion.form>
-          {serverId && (
-            <p className="mt-3 text-xs text-muted-foreground">
-              請輸入該伺服器上的專案路徑，例如 group/subgroup/project。
-            </p>
+          {(serverId || soleGitLabId) && (
+            <p className="mt-3 text-xs text-muted-foreground">請輸入專案路徑，例如 group/subgroup/project。</p>
           )}
           {serversError && (
             <p className="mt-3 text-xs text-muted-foreground">
