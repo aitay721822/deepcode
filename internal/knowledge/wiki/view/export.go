@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"deepcode/internal/knowledge/evidence"
 	"deepcode/internal/repo/gitserver"
 )
 
@@ -48,7 +49,7 @@ func pageText(w Wiki, p Page, kind, webURL string) string {
 		b.WriteString("\n\n## Sources\n\n")
 		for _, c := range p.Citations {
 			link := gitserver.SourceURL(kind, webURL, w.CommitSHA, c.Path, c.StartLine, c.EndLine)
-			fmt.Fprintf(&b, "- [%s:%d-%d](%s)\n", c.Path, c.StartLine, c.EndLine, link)
+			fmt.Fprintf(&b, "- %s\n", evidence.Link(c, link))
 		}
 	}
 	return b.String()
