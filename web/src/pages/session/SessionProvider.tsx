@@ -16,7 +16,7 @@ import { SessionContext } from './session'
  */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
-  const { pathname, searchStr } = useLocation()
+  const { pathname, href } = useLocation()
   const publicPage = ['/login', '/signup'].includes(pathname) // pages for the signed out
   const [user, setUser] = useState<Me | null>() // undefined while loading
   const [error, setError] = useState('') // the first load failed
@@ -55,8 +55,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [load, refresh])
   useEffect(() => {
     if (user === null && !publicPage)
-      navigate({ to: '/login', search: { next: pathname + searchStr }, replace: true, resetScroll: false })
-  }, [user, publicPage, pathname, searchStr, navigate])
+      navigate({ to: '/login', search: { next: href }, replace: true, resetScroll: false })
+  }, [user, publicPage, href, navigate])
   const session = useMemo(
     () => ({
       user: user ?? null,
