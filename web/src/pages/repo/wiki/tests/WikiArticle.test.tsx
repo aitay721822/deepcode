@@ -1,9 +1,9 @@
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Repo } from '../../../types/repo/repo'
-import { WikiArticle } from './WikiArticle'
+import type { Repo } from '../../../../types/repo/repo'
+import { WikiArticle } from '../WikiArticle'
 
-vi.mock('../../../components/source/diagram/Mermaid', () => ({ Mermaid: () => null }))
+vi.mock('../../../../components/source/diagram/Mermaid', () => ({ Mermaid: () => null }))
 
 const scrollIntoView = vi.fn()
 const page = { slug: 'overview', title: 'Overview', content: '## Intro\n\n## Details', citations: [] }
@@ -53,4 +53,33 @@ it.each(['', '#missing', '#%E0%A4%A'])('ignores an absent or unmatched fragment:
   window.history.replaceState(null, '', `/${hash}`)
   render(<WikiArticle {...props} />)
   expect(scrollIntoView).not.toHaveBeenCalled()
+})
+
+it('gives deeper headings ids outside the outline, after the outline keeps its own', () => {
+  const onToc = vi.fn()
+  const content =
+    '#### Details\n\n## Intro\n\n### Setup\n\n##### Flags\n\n###### Notes\n\n## Details\n\n[flags](#flags)'
+  render(
+    <WikiArticle
+      {...props}
+      page={{ ...page, content }}
+      repo={{ url: 'https://github.com/acme/demo' } as Repo}
+      onToc={onToc}
+    />,
+  )
+  const id = (level: string) => [...document.querySelectorAll(level)].map((h) => h.id)
+  expect(onToc).toHaveBeenLastCalledWith([
+    { id: 'h-intro', text: 'Intro', level: 2 },
+    { id: 'h-setup', text: 'Setup', level: 3 },
+    { id: 'h-details', text: 'Details', level: 2 },
+  ])
+  expect([id('h4'), id('h5'), id('h6')]).toEqual([['h-details-1'], ['h-flags'], ['h-notes']])
+  expect(document.querySelector('a[href="#h-flags"]')).not.toBeNull()
+})
+
+it('scrolls to a deeper heading the fragment names', () => {
+  window.history.replaceState(null, '', '/#h-flags')
+  render(<WikiArticle {...props} page={{ ...page, content: '## Intro\n\n#### Flags' }} />)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById('h-flags'))
 })

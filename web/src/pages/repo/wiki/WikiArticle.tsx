@@ -31,23 +31,30 @@ export function WikiArticle({
   useLayoutEffect(() => {
     const hash = location.hash
     const used = new Set<string>()
-    const items = [...(ref.current?.querySelectorAll<HTMLElement>('.markdown h2, .markdown h3') ?? [])].map((h) => {
-      const text = h.textContent ?? ''
+    const name = (h: HTMLElement) => {
       // A repeated heading is numbered as on GitHub (overview, overview-1), so a link written for it reaches it.
-      const base = headingId(text)
+      const base = headingId(h.textContent ?? '')
       let id = base
       for (let n = 1; used.has(id); n++) id = `${base}-${n}`
       used.add(id)
       h.id = id
       h.tabIndex = -1 // a link to it moves focus there, so Tab goes on from the section
-      return { id, text, level: h.tagName === 'H3' ? 3 : 2 }
-    })
+      return id
+    }
+    const headings = (selector: string) => [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])]
+    const items = headings('.markdown h2, .markdown h3').map((h) => ({
+      id: name(h),
+      text: h.textContent ?? '',
+      level: h.tagName === 'H3' ? 3 : 2,
+    }))
+    // Deeper headings are linked to but stay out of the outline; named after it, they never take a section's id.
+    for (const h of headings('.markdown h4, .markdown h5, .markdown h6')) name(h)
     let cancelled = false
-    const target = items.find((item) => item.id === decode(hash.slice(1)))
-    if (target && (scrolled.current?.content !== page.content || scrolled.current.hash !== hash)) {
+    const target = decode(hash.slice(1))
+    if (used.has(target) && (scrolled.current?.content !== page.content || scrolled.current.hash !== hash)) {
       const scroll = () => {
         if (cancelled || location.hash !== hash) return
-        document.getElementById(target.id)?.scrollIntoView({ block: 'start' })
+        document.getElementById(target)?.scrollIntoView({ block: 'start' })
         scrolled.current = { content: page.content, hash }
       }
       requestAnimationFrame(() => {

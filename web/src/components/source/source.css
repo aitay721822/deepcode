@@ -69,7 +69,9 @@
 .markdown h1,
 .markdown h2,
 .markdown h3,
-.markdown h4 {
+.markdown h4,
+.markdown h5,
+.markdown h6 {
   scroll-margin-top: 5rem; /* clears the sticky header */
   line-height: 1.25;
 }
