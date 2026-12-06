@@ -229,6 +229,36 @@ it('reveals the same symbol again after the code pane was scrolled away', async 
   expect(getFile).toHaveBeenCalledTimes(1)
 })
 
+it('keeps expanded folders when clearing a symbol search', async () => {
+  vi.mocked(listFiles).mockResolvedValue([{ path: 'web/app.ts', language: 'typescript', lines: 15, size: 240 }])
+  vi.mocked(searchSymbols).mockResolvedValue([
+    {
+      name: 'start',
+      qualifiedName: 'start',
+      kind: 'function',
+      path: 'web/app.ts',
+      startLine: 5,
+      endLine: 7,
+      signature: '',
+    },
+  ])
+  const { rerender } = open({ tab: 'files' })
+  navigate.mockImplementation(({ search = {} }) => rerender(<RepoPage id="r1" search={search} />))
+
+  fireEvent.click(await screen.findByRole('button', { name: 'web', expanded: false }))
+  expect(screen.getByRole('button', { name: 'app.ts' })).toBeTruthy()
+
+  const input = screen.getByRole('textbox', { name: '搜尋 Symbol' })
+  fireEvent.change(input, { target: { value: 'start' } })
+  await screen.findByRole('button', { name: /web\/app\.ts:5/ })
+  expect(screen.queryByRole('button', { name: 'web' })).toBeNull()
+
+  fireEvent.change(input, { target: { value: '' } })
+  const folder = await screen.findByRole('button', { name: 'web' })
+  expect(folder.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('button', { name: 'app.ts' })).toBeTruthy()
+})
+
 it('keeps the article visible when a wiki poll fails and retries the fetch', async () => {
   open({}, pages, { kind: 'wiki', status: 'running' } as Job)
   expect((await screen.findByText('Overview article')).textContent).toBe('Overview article')

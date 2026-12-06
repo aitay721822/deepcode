@@ -79,15 +79,18 @@ export function FilesPanel({
         ) : (
           <SkeletonText />
         )
-      ) : files?.length ? (
-        <FileTree files={files} active={active} onOpen={onOpen} />
-      ) : files ? (
-        <p className="text-[13px] text-muted-foreground">尚未索引任何檔案。</p>
-      ) : error ? (
-        <LoadError className="mb-0" error={error} onRetry={reload} />
-      ) : (
-        <SkeletonText />
-      )}
+      ) : null}
+      <div hidden={!!term}>
+        {files?.length ? (
+          <FileTree key={`${repo.id}:${snapshot}`} files={files} active={active} onOpen={onOpen} />
+        ) : files ? (
+          <p className="text-[13px] text-muted-foreground">尚未索引任何檔案。</p>
+        ) : error ? (
+          <LoadError className="mb-0" error={error} onRetry={reload} />
+        ) : (
+          <SkeletonText />
+        )}
+      </div>
     </div>
   )
 }
