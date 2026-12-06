@@ -21,9 +21,10 @@ func TestExport(t *testing.T) {
 				{Path: "src/tree.go", StartLine: 3, EndLine: 9},
 				{Path: "app/[slug]/tree].go", StartLine: 5, EndLine: 7},
 			}},
+		{Slug: "3-routing", Title: "Routing [slug] and literal ]", Content: "Route syntax."},
 	}}
 	files := Export(w, "github", "https://github.com/o/r")
-	if len(files) != 4 || files[0].Name != "README.md" {
+	if len(files) != 5 || files[0].Name != "README.md" {
 		t.Fatalf("files %v", files)
 	}
 	readme := files[0].Body
@@ -31,6 +32,9 @@ func TestExport(t *testing.T) {
 		if !strings.Contains(readme, want) {
 			t.Errorf("README lacks %q:\n%s", want, readme)
 		}
+	}
+	if want := `- [3 Routing \[slug\] and literal \]](3-routing.md)`; !strings.Contains(readme, want) {
+		t.Errorf("README lacks %q:\n%s", want, readme)
 	}
 	overview := files[1].Body
 	if files[1].Name != "1-overview.md" || !strings.Contains(overview, "# Overview\n\nAbout it.") || !strings.Contains(overview, "```mermaid\nflowchart TD") {

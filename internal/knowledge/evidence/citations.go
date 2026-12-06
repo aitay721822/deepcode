@@ -36,9 +36,7 @@ var (
 	// [source path="a.go" lines="3-9"], its symbol too.
 	tagRe = regexp.MustCompile(`^\s*source path="([^"]+)" lines="(\d+(?:-\d+)?)"(?: symbol="[^"]*")?\s*$`)
 	// fenceRe matches a fenced code block, or one left open at the end.
-	fenceRe = regexp.MustCompile("(?s)```.*?(?:```|$)")
-	// linkText escapes what would end a link's text early: a path may hold
-	// brackets (app/[slug]/page.tsx) or, rarely, a backslash or line break.
+	fenceRe  = regexp.MustCompile("(?s)```.*?(?:```|$)")
 	linkText = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "\n", " ", "\r", " ")
 )
 
@@ -133,8 +131,11 @@ func LinkCitations(text string, used []retrieval.Hit, link func(Citation) string
 
 // Link is the Markdown link LinkCitations writes for citation c, to url.
 func Link(c Citation, url string) string {
-	return fmt.Sprintf("[%s:%d-%d](%s)", linkText.Replace(c.Path), c.StartLine, c.EndLine, url)
+	return fmt.Sprintf("[%s:%d-%d](%s)", EscapeLinkLabel(c.Path), c.StartLine, c.EndLine, url)
 }
+
+// EscapeLinkLabel escapes brackets and backslashes and flattens line breaks in a Markdown link label.
+func EscapeLinkLabel(label string) string { return linkText.Replace(label) }
 
 func inside(spans [][]int, i int) bool {
 	for _, s := range spans {
