@@ -30,7 +30,7 @@ func Export(w Wiki, kind, webURL string) []File {
 		if p.Parent != "" && seen[p.Parent] {
 			indent = "  "
 		}
-		fmt.Fprintf(&readme, "%s- [%s %s](%s)\n", indent, nums[i], p.Title, name)
+		fmt.Fprintf(&readme, "%s- [%s %s](%s)\n", indent, nums[i], evidence.EscapeLinkLabel(p.Title), name)
 		seen[p.Slug] = true
 		files = append(files, File{Name: name, Body: pageText(w, p, kind, webURL)})
 	}
