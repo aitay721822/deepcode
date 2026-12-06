@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { ChevronRightIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -41,6 +41,12 @@ const RIGHT_RAIL_MEDIA = '(min-width: 1240px)'
 type RepoSearch = { page?: string; tab?: string; symbol?: string; file?: string; L?: string; s?: string }
 type FileReveal = { repoId: string; path: string; lines: string | undefined; opener: Element | null; ready?: true }
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    wikiHash?: string
+  }
+}
+
 function MobileControls({ initiallyOpen, hostRef }: { initiallyOpen: boolean; hostRef: Ref<HTMLDivElement> }) {
   const [open, setOpen] = useState(initiallyOpen)
   return (
@@ -63,6 +69,7 @@ function MobileControls({ initiallyOpen, hostRef }: { initiallyOpen: boolean; ho
 
 export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
   const navigate = useNavigate()
+  const { hash, state } = useLocation()
   const { data: repo, error, status, reload } = useRepo(id)
   const { health, error: healthError, ready: canAsk, unavailable } = useChatModel()
   const canSync = repo?.permissions.includes('repo.sync') ?? false
@@ -190,12 +197,20 @@ export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
     return navigate({
       ...here,
       search: { ...search, file: path, L: lines, s: undefined },
+      state: { wikiHash: file ? state.wikiHash : hash },
       resetScroll: !singleColumn,
     })
   }
   const changeTab = (t: string) => {
     if (t === tab) return
-    if (t === 'wiki' && file) return navigate({ ...here, search: { page: search.page } })
+    if (t === 'wiki' && file) {
+      return navigate({
+        ...here,
+        search: { page: search.page },
+        hash: state.wikiHash,
+        hashScrollIntoView: false,
+      })
+    }
     return navigate({
       ...here,
       search: { page: search.page, tab: t === 'files' ? 'files' : undefined },
@@ -267,6 +282,7 @@ export function RepoPage({ id, search }: { id: string; search: RepoSearch }) {
                       ...here,
                       search: { ...search, symbol: symbol || undefined },
                       hash: true,
+                      state: true,
                       hashScrollIntoView: false,
                       replace: true,
                       resetScroll: false,
