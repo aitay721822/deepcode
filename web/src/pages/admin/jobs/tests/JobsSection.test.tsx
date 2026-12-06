@@ -2,7 +2,8 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { getJob, listJobs } from '../../../../api/admin/jobs'
+import { getJob, listJobs, watchJobs } from '../../../../api/admin/jobs'
+import { stringSearch } from '../../../../lib/routerSearch'
 import { routeTree } from '../../../../routeTree.gen'
 import type { JobRow } from '../../../../types/admin/jobs'
 import { SessionContext } from '../../../session/session'
@@ -10,7 +11,7 @@ import { SessionContext } from '../../../session/session'
 vi.mock('../../../../api/admin/jobs', () => ({
   listJobs: vi.fn(),
   getJob: vi.fn(),
-  watchJobs: () => () => {},
+  watchJobs: vi.fn(() => () => {}),
   watchJobOutput: () => () => {},
 }))
 vi.mock('../../../Frame', () => ({ Frame: ({ children }: { children: ReactNode }) => children }))
@@ -82,4 +83,31 @@ it('keeps the status filter through a job and back, by its link or the browser',
   await act(async () => {})
   expect(screen.getByRole('combobox', { name: '狀態' }).textContent).toBe('完成')
   expect(screen.queryByText('acme/broken')).toBeNull()
+})
+
+it('drops a live job that finished while the stream was disconnected from the running list', async () => {
+  vi.mocked(listJobs).mockResolvedValue([])
+  const router = createRouter({
+    ...stringSearch,
+    routeTree,
+    history: createMemoryHistory({ initialEntries: ['/admin/jobs?status=running'] }),
+  })
+  render(<RouterProvider router={router} />)
+  await screen.findByText('沒有執行中的工作。')
+
+  const stream = vi.mocked(watchJobs).mock.lastCall
+  if (!stream) throw new Error('Job stream did not open')
+  const [emitJob, emitState] = stream
+  act(() => {
+    emitState('open')
+    emitJob(job('a00000000000000000000003', 'in-flight', 'running'))
+  })
+  expect(screen.getByRole('link', { name: 'acme/in-flight' })).toBeTruthy()
+
+  act(() => emitState('retrying'))
+  await act(async () => emitState('open'))
+
+  expect(vi.mocked(listJobs).mock.calls).toEqual([['running'], ['running']])
+  expect(screen.queryByRole('link', { name: 'acme/in-flight' })).toBeNull()
+  expect(screen.getByText('沒有執行中的工作。')).toBeTruthy()
 })
