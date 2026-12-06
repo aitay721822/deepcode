@@ -27,7 +27,11 @@ function Outbound({ href, children }: { href?: string; children: ReactNode }) {
   return (
     <a href={href} target="_blank" rel="noreferrer">
       {children}
-      {host && children !== href && <span className="text-muted-foreground"> ({host})</span>}
+      {host && children !== href && (
+        <span data-link-host className="text-muted-foreground">
+          {` (${host})`}
+        </span>
+      )}
     </a>
   )
 }
