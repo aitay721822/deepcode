@@ -13,6 +13,23 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+it('loads branches on retry after the first read fails', async () => {
+  vi.mocked(listBranches)
+    .mockRejectedValueOnce(new Error('Git read error'))
+    .mockResolvedValueOnce({ branches: ['main', 'dev'], trackedBranch: '', defaultBranch: 'main' })
+  const onChanged = vi.fn()
+  render(<BranchCard repo={repo} onChanged={onChanged} />)
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Git read error')
+  fireEvent.click(screen.getByRole('button', { name: '重試' }))
+
+  await screen.findByRole('option', { name: 'dev' })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(listBranches).toHaveBeenCalledTimes(2)
+  expect(listBranches).toHaveBeenLastCalledWith(repo.id)
+  expect(onChanged).not.toHaveBeenCalled()
+})
+
 it('switches directly to following the default when the tracked branch was deleted', async () => {
   const deleted = { ...repo, trackedBranch: 'deleted' }
   vi.mocked(listBranches).mockResolvedValue({ ...deleted, branches: ['main', 'dev'] })
