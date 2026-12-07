@@ -88,6 +88,13 @@ func (s *Service) Update(ctx context.Context, id, actor int64, in Input) (User, 
 	c := store.Change{Disabled: in.Disabled, RoleIDs: in.RoleIDs}
 	if in.DisplayName != nil {
 		name := strings.TrimSpace(*in.DisplayName)
+		if name == "" {
+			user, err := s.Get(ctx, id)
+			if err != nil {
+				return User{}, err
+			}
+			name = user.Username
+		}
 		if err := checkDisplay(name); err != nil {
 			return User{}, err
 		}
