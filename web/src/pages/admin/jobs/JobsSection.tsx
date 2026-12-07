@@ -1,5 +1,5 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { listJobs, watchJobs } from '../../../api/admin/jobs'
 import type { StreamState } from '../../../api/client'
 import { isActive, jobFraction, stageText } from '../../../components/repo/jobStage'
@@ -60,6 +60,10 @@ export function JobsSection() {
     })
   const { data, error, reload } = useApi(`admin:jobs:${status}`, () => listJobs(status))
   const [live, setLive] = useState(() => new Map<string, JobRow>())
+  const reloadJobs = useCallback(() => {
+    setLive(new Map())
+    reload()
+  }, [reload])
   const [stream, setStream] = useState<StreamState>()
   const [attempt, setAttempt] = useState(0) // a new attempt opens a new stream
   useEffect(() => {
@@ -72,11 +76,11 @@ export function JobsSection() {
           dropped = true // EventSource reconnects by itself
         else if (s === 'open' && dropped) {
           dropped = false
-          reload() // catch up on what the gap missed
+          reloadJobs() // catch up on what the gap missed
         } else if (s === 'closed') refresh().catch(() => {}) // a lost session sends the reader to sign in; otherwise the notice stays
       },
     )
-  }, [attempt, reload, refresh])
+  }, [attempt, reloadJobs, refresh])
   // As many as a load lists (the API's 100), however many jobs a tab left open for days has seen.
   const rows = useMemo(
     () =>
@@ -114,10 +118,10 @@ export function JobsSection() {
         onReconnect={() => {
           setStream('retrying')
           setAttempt((a) => a + 1)
-          reload()
+          reloadJobs()
         }}
       />
-      <LoadError error={error} onRetry={reload} />
+      <LoadError error={error} onRetry={reloadJobs} />
       {!data ? (
         !error && <SkeletonText />
       ) : (
