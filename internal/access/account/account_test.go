@@ -74,6 +74,42 @@ func TestDisplayName(t *testing.T) {
 	}
 }
 
+func TestUpdateDisplayName(t *testing.T) {
+	st, _ := setup(t)
+	ctx := context.Background()
+	if _, _, err := st.Bootstrap(ctx, "password-0"); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := st.FirstAdmin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		in   *string
+		want string
+	}{
+		{"omitted", nil, "Original Name"},
+		{"empty", str(""), "Dev.empty"},
+		{"whitespace", str(" \t\u3000 "), "Dev.whitespace"},
+		{"nonblank", str(" New Name "), "New Name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user, err := st.Create(ctx, Input{Username: str("Dev." + tc.name), DisplayName: str("Original Name"), Password: str("password-1")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := st.Update(ctx, user.ID, admin, Input{DisplayName: tc.in})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if updated.DisplayName != tc.want {
+				t.Errorf("display name = %q, want %q", updated.DisplayName, tc.want)
+			}
+		})
+	}
+}
+
 // TestKeepAdmin: an enabled admin always remains, and nobody removes or
 // disables themselves.
 func TestKeepAdmin(t *testing.T) {
