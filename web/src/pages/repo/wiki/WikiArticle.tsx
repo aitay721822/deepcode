@@ -8,6 +8,12 @@ import type { Repo } from '../../../types/repo/repo'
 import type { WikiPage } from '../../../types/repo/wiki'
 import type { TocItem } from './Toc'
 
+function headingText(heading: HTMLElement) {
+  const label = heading.cloneNode(true) as HTMLElement
+  for (const host of label.querySelectorAll('[data-link-host]')) host.remove()
+  return label.textContent ?? ''
+}
+
 /**
  * A wiki page; one without content is still being written (writing: a wiki job is queued or running),
  * or never was. Its sections are numbered (source.css, .wiki).
@@ -27,13 +33,13 @@ export function WikiArticle({
 }) {
   const ref = useRef<HTMLElement>(null)
   const scrolled = useRef<{ content: string; hash: string } | null>(null)
-  // Headings get their ids from the rendered text, so the outline always matches.
+  // Headings get their ids and outline labels from their text, without the displayed link hosts.
   useLayoutEffect(() => {
     const hash = location.hash
     const used = new Set<string>()
-    const name = (h: HTMLElement) => {
+    const name = (h: HTMLElement, text: string) => {
       // A repeated heading is numbered as on GitHub (overview, overview-1), so a link written for it reaches it.
-      const base = headingId(h.textContent ?? '')
+      const base = headingId(text)
       let id = base
       for (let n = 1; used.has(id); n++) id = `${base}-${n}`
       used.add(id)
@@ -42,13 +48,12 @@ export function WikiArticle({
       return id
     }
     const headings = (selector: string) => [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])]
-    const items = headings('.markdown h2, .markdown h3').map((h) => ({
-      id: name(h),
-      text: h.textContent ?? '',
-      level: h.tagName === 'H3' ? 3 : 2,
-    }))
+    const items = headings('.markdown h2, .markdown h3').map((h) => {
+      const text = headingText(h)
+      return { id: name(h, text), text, level: h.tagName === 'H3' ? 3 : 2 }
+    })
     // Deeper headings are linked to but stay out of the outline; named after it, they never take a section's id.
-    for (const h of headings('.markdown h4, .markdown h5, .markdown h6')) name(h)
+    for (const h of headings('.markdown h4, .markdown h5, .markdown h6')) name(h, headingText(h))
     let cancelled = false
     const target = decode(hash.slice(1))
     if (used.has(target) && (scrolled.current?.content !== page.content || scrolled.current.hash !== hash)) {
