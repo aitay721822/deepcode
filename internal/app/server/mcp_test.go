@@ -121,6 +121,14 @@ func TestMCP(t *testing.T) {
 		!strings.Contains(got, "1  package demo\n") || strings.Contains(got, "\r") || strings.Contains(got, "func A") {
 		t.Errorf("read_file: %q %v", got, err)
 	}
+	t.Run("repo_git_suffix", func(t *testing.T) {
+		for _, repo := range []string{"acme/demo.git", "https://github.com/acme/demo.git", " https://github.com/acme/demo.git/ "} {
+			got, err := call(srv.URL, personal.Secret, "read_file", map[string]any{"repo": repo, "path": "demo.go", "end_line": 1})
+			if err != nil || !strings.Contains(got, "1  package demo\n") {
+				t.Errorf("read_file with repo %q: %q %v", repo, got, err)
+			}
+		}
+	})
 	if got, err := call(srv.URL, personal.Secret, "read_file", map[string]any{"repo": "acme/demo", "path": `\big.go`}); err != nil ||
 		!strings.Contains(got, "lines 1-1000 of 1001") || !strings.HasSuffix(got, "(read on from start_line 1001)\n") {
 		t.Errorf("past the line bound: %.120q %v", got, err)

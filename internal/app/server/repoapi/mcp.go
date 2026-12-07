@@ -98,9 +98,10 @@ func (a *API) repo(ctx context.Context, req *mcp.CallToolRequest, name string, p
 		return catalog.Repo{}, a.failed(err)
 	}
 	name = strings.TrimSuffix(strings.TrimSpace(name), "/")
+	path := strings.TrimSuffix(name, ".git")
 	var found []catalog.Repo
 	for _, r := range list {
-		if r.PublicID == name || strings.EqualFold(r.Owner+"/"+r.Name, name) || strings.EqualFold(strings.TrimSuffix(r.URL, ".git"), name) {
+		if r.PublicID == name || strings.EqualFold(r.Owner+"/"+r.Name, path) || strings.EqualFold(strings.TrimSuffix(r.URL, ".git"), path) {
 			found = append(found, r)
 		}
 	}
