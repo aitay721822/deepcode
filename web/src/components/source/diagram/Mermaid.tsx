@@ -106,7 +106,7 @@ export function Mermaid({
   const [open, setOpen] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [view, setView] = useState({ s: 1, x: 0, y: 0 })
-  const viewport = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const expander = useRef<HTMLButtonElement>(null)
   const drag = useRef<{ id: number; x: number; y: number } | null>(null)
   // The theme switch changes <html>'s class: the diagram is drawn again in the new colours.
@@ -145,7 +145,7 @@ export function Mermaid({
   }, [code, theme, hides])
   // A wheel listener with preventDefault must not be passive; React's onWheel is.
   useEffect(() => {
-    const el = viewport.current
+    const el = viewport
     if (!open || !el) return
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
@@ -160,7 +160,7 @@ export function Mermaid({
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [open])
+  }, [open, viewport])
   const zoom = (k: number) => setView((v) => ({ ...v, s: Math.min(6, Math.max(0.3, v.s * k)) }))
   const reset = () => setView({ s: 1, x: 0, y: 0 })
   const press = (target: EventTarget) => {
@@ -255,7 +255,7 @@ export function Mermaid({
           </div>
         </DialogHeader>
         <div
-          ref={viewport}
+          ref={setViewport}
           className="relative min-h-0 flex-1 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing"
           onPointerDown={(e) => {
             if (e.button !== 0) return
