@@ -22,6 +22,7 @@ export const CitedFile = memo(function CitedFile({
   snapshot,
   sha,
   citation,
+  lineRevealRequest,
   onClose,
   className,
 }: {
@@ -29,6 +30,7 @@ export const CitedFile = memo(function CitedFile({
   snapshot: string
   sha: string
   citation: Pick<Citation, 'path'> & Partial<Citation>
+  lineRevealRequest?: number
   onClose?: () => void
   className?: string
 }) {
@@ -97,6 +99,7 @@ export const CitedFile = memo(function CitedFile({
           language={data.language}
           startLine={citation.startLine}
           endLine={citation.endLine}
+          lineRevealRequest={lineRevealRequest}
         />
       ) : (
         <SkeletonText className="px-4" />

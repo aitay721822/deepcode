@@ -24,11 +24,13 @@ export function SearchPage({ id, conversationId }: { id: string; conversationId?
   const handed = useLocation({ select: (l) => l.state }) // the question the repository page handed over, if any
   // Read before the hand-over below clears it: follow-ups are asked as the handed question was (deep, a code map).
   const [handedMode] = useState(() => handed.mode ?? 'fast')
+  const [lineRevealRequest, setLineRevealRequest] = useState(0)
 
   // On one column the cited file sits below every turn: bring it into view. Stable, or every memoised turn would draw again.
   const cite = useCallback(
     (c: Citation) => {
       select(c, true)
+      setLineRevealRequest((request) => request + 1)
       if (matchMedia('(min-width: 900px)').matches) return
       const still = matchMedia('(prefers-reduced-motion: reduce)').matches
       requestAnimationFrame(() =>
@@ -78,7 +80,13 @@ export function SearchPage({ id, conversationId }: { id: string; conversationId?
     last?.status === 'searching' ? (
       <SearchSteps sources={last.sources} steps={last.steps} />
     ) : selected && conv ? (
-      <CitedFile repo={repo} snapshot={conv.snapshotId} sha={conv.commitSha} citation={selected} />
+      <CitedFile
+        repo={repo}
+        snapshot={conv.snapshotId}
+        sha={conv.commitSha}
+        citation={selected}
+        lineRevealRequest={lineRevealRequest}
+      />
     ) : null
   return (
     <Frame title={title}>
