@@ -13,6 +13,22 @@ vi.mock('../RepoCard', () => ({ RepoCard: ({ repo }: { repo: Repo }) => `${repo.
 const gitLab: ServerOption = { id: 'gitlab-id', name: 'GitLab', kind: 'gitlab', baseUrl: 'https://gitlab.example' }
 const gitHub: ServerOption = { id: 'github-id', name: 'GitHub', kind: 'github', baseUrl: 'https://github.com' }
 const path = 'group/subgroup/project'
+const githubRepo: Repo = {
+  id: 'existing-id',
+  owner: 'acme',
+  name: 'demo',
+  url: 'https://github.com/acme/demo',
+  provider: 'github',
+  serverId: gitHub.id,
+  serverName: gitHub.name,
+  description: '',
+  stars: 0,
+  defaultBranch: 'main',
+  trackedBranch: '',
+  snapshot: null,
+  job: null,
+  permissions: [],
+}
 
 async function openHome(servers: ServerOption[], query = path, repos: Repo[] = []) {
   const navigate = vi.fn()
@@ -84,6 +100,26 @@ it('still lets the backend resolve full URLs by host', async () => {
   const { post } = await openHome([gitLab], `${gitLab.baseUrl}/${path}`)
   fireEvent.click(screen.getByRole('button', { name: '新增 gitlab.example/group/subgroup/project' }))
   await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith({ url: `${gitLab.baseUrl}/${path}` }))
+})
+
+it.each(['demo', 'acme/demo', 'https://github.com/acme/dem'])(
+  'opens the visible repository without importing on Enter for %s',
+  async (query) => {
+    const { input, navigate, post } = await openHome([gitHub], query, [githubRepo])
+    expect(screen.getByText('acme/demo')).toBeTruthy()
+    submitSearch(input)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/repos/$id', params: { id: githubRepo.id } }))
+    expect(post).not.toHaveBeenCalled()
+  },
+)
+
+it('imports the typed URL from the Add card even when a repository matches', async () => {
+  const query = 'https://github.com/acme/dem'
+  const { navigate, post } = await openHome([gitHub], query, [githubRepo])
+  expect(screen.getByText('acme/demo')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '新增 github.com/acme/dem' }))
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/repos/$id', params: { id: 'imported-id' } }))
+  expect(post).toHaveBeenCalledExactlyOnceWith({ url: query })
 })
 
 it.each([

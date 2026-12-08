@@ -83,8 +83,8 @@ export function HomePage() {
             className="mx-auto flex max-w-[640px] flex-wrap justify-center gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              if (target && (defaultTarget || !shown?.length)) add()
-              else if (shown?.[0]) navigate({ to: '/repos/$id', params: { id: shown[0].id } })
+              if (shown?.[0]) navigate({ to: '/repos/$id', params: { id: shown[0].id } })
+              else if (target) add()
             }}
           >
             <div className="relative max-w-[440px] flex-[1_1_280px]">
