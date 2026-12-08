@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowLeftIcon, SquareIcon } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { getJob, watchJobOutput } from '../../../api/admin/jobs'
 import type { StreamState } from '../../../api/client'
 import { JobProgress } from '../../../components/repo/JobProgress'
@@ -12,7 +12,7 @@ import { SkeletonText } from '../../../components/ui/feedback/skeleton'
 import { Spinner } from '../../../components/ui/feedback/spinner'
 import { formatTime, shortSha } from '../../../lib/format'
 import { useApi } from '../../../lib/useApi'
-import type { JobRow, LogLine } from '../../../types/admin/jobs'
+import type { JobRow, JobDetail as JobSnapshot, LogLine } from '../../../types/admin/jobs'
 import { useStop } from '../../repo/useSync'
 import { useSession } from '../../session/session'
 import { SectionHead } from '../SectionHead'
@@ -23,13 +23,29 @@ import { StreamNotice } from './StreamNotice'
 /** One job: what it is, its stages, and its output, followed live until it ends. */
 export function JobDetail({ id }: { id: string }) {
   const { refresh, can } = useSession()
-  const { data, error, status, reload } = useApi(`admin:job:${id}`, () => getJob(id))
+  const { data: loaded, error, status, loading, reload } = useApi(`admin:job:${id}`, () => getJob(id))
+  const [data, setData] = useState<JobSnapshot>()
   const [job, setJob] = useState<JobRow>()
   const [lines, setLines] = useState<LogLine[]>([])
   const last = useRef(0) // the last line shown: a stream, the first or a reconnected one, picks up after it
   const [stream, setStream] = useState<StreamState>()
   const [attempt, setAttempt] = useState(0) // a new attempt opens a new stream
   const halt = useStop(job ?? data?.job) // the stream shows what came of it
+  const accept = useEffectEvent((fresh: JobSnapshot | undefined) => {
+    if (job && fresh && !isActive(job) && fresh.job.status === job.status && fresh.job.updatedAt === job.updatedAt)
+      return
+    setData(fresh)
+  })
+  useEffect(() => accept(loaded), [loaded])
+  const terminal = job && !isActive(job)
+  useEffect(() => {
+    if (!terminal || loading) return
+    const shown = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', shown)
+    return () => document.removeEventListener('visibilitychange', shown)
+  }, [terminal, loading, reload])
   useEffect(() => {
     if (!data) return
     setJob(data.job)
