@@ -38,6 +38,29 @@ function Outbound({ href, children }: { href?: string; children: ReactNode }) {
 
 type Hast = { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: Hast[] }
 
+const scopedHeadingId = (text: string, scope?: string) => (scope ? `${scope}-${headingId(text)}` : headingId(text))
+
+function headingText(node: Hast): string {
+  if (node.type === 'text') return node.value ?? ''
+  if (node.tagName === 'img') return String(node.properties?.alt || node.properties?.src || '')
+  return node.children?.map(headingText).join('') ?? ''
+}
+
+function nameHeadings(scope: string) {
+  const used = new Set<string>()
+  const walk = (node: Hast) => {
+    if (node.tagName && /^h[1-6]$/.test(node.tagName)) {
+      const base = scopedHeadingId(headingText(node), scope)
+      let id = base
+      for (let n = 1; used.has(id); n++) id = `${base}-${n}`
+      used.add(id)
+      node.properties = { ...node.properties, id, tabIndex: -1 }
+    }
+    node.children?.forEach(walk)
+  }
+  return walk
+}
+
 /**
  * A rehype plugin: the hidden characters of prose and inline code get the marker highlight() gives those in code
  * blocks (left to it), so a direction control in generated text reorders nothing past it.
@@ -86,9 +109,12 @@ function Pre({ node, children }: { node?: unknown; children?: ReactNode }) {
 // What a link needs to become a citation chip. Link reads it from here, so it, like every component below, is made
 // once: made anew at each render, a component is a new type to React, which would mount every link and chip again
 // (a chip that opened the code drawer would be gone when focus goes back to it).
-const Cites = createContext<{ citations: Citation[]; repo: Pick<Repo, 'url'>; onCite: (c: CiteTarget) => void } | null>(
-  null,
-)
+const Cites = createContext<{
+  citations: Citation[]
+  repo: Pick<Repo, 'url'>
+  onCite: (c: CiteTarget) => void
+  headingScope?: string
+} | null>(null)
 
 function Link({ href, children }: { href?: string; children?: ReactNode }) {
   const cites = useContext(Cites)
@@ -97,9 +123,11 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   if (c && cites.citations.some((v) => v.path === c.path && v.startLine === c.startLine && v.endLine === c.endLine)) {
     return <CitationChip {...c} onClick={() => cites.onCite(c)} />
   }
-  // In-page: stays in this tab, and reaches a wiki heading by the id it was given (WikiArticle).
+  // In-page: stays in this tab, scoped to the answer when it has its own headings.
   if (href?.startsWith('#'))
-    return <a href={href === '#' ? href : `#${headingId(decode(href.slice(1)))}`}>{children}</a>
+    return (
+      <a href={href === '#' ? href : `#${scopedHeadingId(decode(href.slice(1)), cites?.headingScope)}`}>{children}</a>
+    )
   return <Outbound href={href}>{children}</Outbound>
 }
 
@@ -144,19 +172,21 @@ export function Markdown({
   repo,
   onCite,
   top,
+  headingScope,
 }: {
   text: string
   citations: Citation[]
   repo: Pick<Repo, 'url'>
   onCite: (c: CiteTarget) => void
   top?: 'h2' | 'h3' | 'h4' | 'h5'
+  headingScope?: string
 }) {
   return (
     <div className="markdown">
-      <Cites value={{ citations, repo, onCite }}>
+      <Cites value={{ citations, repo, onCite, headingScope }}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          rehypePlugins={[revealHidden]}
+          rehypePlugins={headingScope ? [[nameHeadings, headingScope], revealHidden] : [revealHidden]}
           components={top ? { ...Object.fromEntries(above[top].map((h) => [h, top])), ...parts } : parts}
         >
           {text}
