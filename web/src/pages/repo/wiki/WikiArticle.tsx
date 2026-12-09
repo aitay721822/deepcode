@@ -48,18 +48,23 @@ export function WikiArticle({
       return id
     }
     const headings = (selector: string) => [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])]
-    const items = headings('.markdown h2, .markdown h3').map((h) => {
+    const items = headings('.markdown h2:not(section[data-footnotes] > h2), .markdown h3').map((h) => {
       const text = headingText(h)
       return { id: name(h, text), text, level: h.tagName === 'H3' ? 3 : 2 }
     })
     // Deeper headings are linked to but stay out of the outline; named after it, they never take a section's id.
     for (const h of headings('.markdown h4, .markdown h5, .markdown h6')) name(h, headingText(h))
     let cancelled = false
-    const target = decode(hash.slice(1))
-    if (used.has(target) && (scrolled.current?.content !== page.content || scrolled.current.hash !== hash)) {
+    const raw = hash.slice(1)
+    const target = document.getElementById(raw) ?? document.getElementById(decode(raw))
+    if (
+      target &&
+      ref.current?.contains(target) &&
+      (scrolled.current?.content !== page.content || scrolled.current.hash !== hash)
+    ) {
       const scroll = () => {
         if (cancelled || location.hash !== hash) return
-        document.getElementById(target)?.scrollIntoView({ block: 'start' })
+        target.scrollIntoView({ block: 'start' })
         scrolled.current = { content: page.content, hash }
       }
       requestAnimationFrame(() => {

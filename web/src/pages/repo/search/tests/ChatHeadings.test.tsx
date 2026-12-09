@@ -4,7 +4,9 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { stringSearch } from '../../../../lib/routerSearch'
 import { routeTree } from '../../../../routeTree.gen'
+import type { Repo } from '../../../../types/repo/repo'
 import { SessionContext } from '../../../session/session'
+import { ChatTurn } from '../ChatTurn'
 
 vi.mock('../../../Frame', () => ({ Frame: ({ children }: { children: ReactNode }) => children }))
 vi.mock('../../../session/SessionProvider', () => ({
@@ -69,4 +71,51 @@ it('links to the matching heading in each stored answer, even when both turns us
     expect(href).toMatch(/^#.+/)
     expect.soft(document.getElementById(decodeURIComponent(href.slice(1)))).toBe(heading)
   })
+})
+
+it('keeps repeated footnote references and labels within their own Chat turn', () => {
+  const turn = {
+    question: 'What is the default?',
+    answer: 'Use the default.[^same]\n\nAgain, use the default.[^same]\n\n[^same]: The default is five.',
+    citations: [],
+    sources: [],
+    steps: [],
+    status: 'done' as const,
+    mode: 'fast' as const,
+    drawn: 0,
+  }
+  const props = {
+    turn,
+    repo: { url: 'https://github.com/acme/demo' } as Repo,
+    sha: 'abcdef0',
+    selected: null,
+    onCite: vi.fn(),
+  }
+  render(
+    <>
+      <ChatTurn {...props} index={0} />
+      <ChatTurn {...props} index={1} />
+    </>,
+  )
+  const target = (link: HTMLElement) => {
+    const href = link.getAttribute('href') ?? ''
+    expect(href).toMatch(/^#.+/)
+    return document.getElementById(decodeURIComponent(href.slice(1)))
+  }
+  const turns = screen.getAllByRole('article')
+  expect(turns).toHaveLength(2)
+  for (const article of turns) {
+    const answer = within(article)
+    const refs = answer.getAllByRole('link', { name: '1' })
+    const note = answer.getByRole('listitem')
+    const back = within(note).getAllByRole('link')
+    const label = answer.getByRole('heading', { name: 'Footnotes' })
+    expect(refs).toHaveLength(2)
+    expect(back).toHaveLength(2)
+    refs.forEach((ref, i) => {
+      expect.soft(target(ref)).toBe(note)
+      expect.soft(target(back[i])).toBe(ref)
+      expect.soft(document.getElementById(ref.getAttribute('aria-describedby') ?? '')).toBe(label)
+    })
+  }
 })

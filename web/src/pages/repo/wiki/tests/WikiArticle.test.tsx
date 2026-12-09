@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Repo } from '../../../../types/repo/repo'
 import { WikiArticle } from '../WikiArticle'
@@ -103,4 +103,47 @@ it('scrolls to a deeper heading the fragment names', () => {
   render(<WikiArticle {...props} page={{ ...page, content: '## Intro\n\n#### Flags' }} />)
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
   expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById('h-flags'))
+})
+
+it('links a Wiki footnote and its return anchor without rewriting an ordinary heading link', () => {
+  const content = '[Setup](#setup)\n\n## Setup\n\nUse the default.[^default]\n\n[^default]: The default is five.'
+  const onToc = vi.fn()
+  const renderPage = () =>
+    render(
+      <WikiArticle
+        {...props}
+        page={{ ...page, content }}
+        repo={{ url: 'https://github.com/acme/demo' } as Repo}
+        onToc={onToc}
+      />,
+    )
+  const { getByRole, unmount } = renderPage()
+  const target = (link: HTMLElement) => {
+    const href = link.getAttribute('href') ?? ''
+    expect(href).toMatch(/^#.+/)
+    return document.getElementById(decodeURIComponent(href.slice(1)))
+  }
+  const heading = getByRole('heading', { name: 'Setup' })
+  expect(target(getByRole('link', { name: 'Setup' }))).toBe(heading)
+
+  const reference = getByRole('link', { name: '1' })
+  const note = getByRole('listitem')
+  expect(note.textContent).toContain('The default is five.')
+  const back = within(note).getByText('↩')
+  expect.soft(target(reference)).toBe(note)
+  expect.soft(target(back)).toBe(reference)
+  expect.soft(reference.hasAttribute('data-footnote-ref')).toBe(true)
+  expect.soft(back.hasAttribute('data-footnote-backref')).toBe(true)
+  expect.soft(back.getAttribute('aria-label')).toBe('Back to reference 1')
+  const label = getByRole('heading', { name: 'Footnotes' })
+  expect.soft(document.getElementById(reference.getAttribute('aria-describedby') ?? '')).toBe(label)
+  expect.soft(onToc).toHaveBeenLastCalledWith([{ id: heading.id, text: 'Setup', level: 2 }])
+
+  const hash = reference.getAttribute('href') ?? ''
+  unmount()
+  window.history.replaceState(null, '', `/${hash}`)
+  const reopened = renderPage()
+  expect(reopened.getByRole('link', { name: '1' }).getAttribute('href')).toBe(hash)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(scrollIntoView.mock.instances[0]).toBe(reopened.getByRole('listitem'))
 })

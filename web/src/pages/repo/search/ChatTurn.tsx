@@ -42,6 +42,7 @@ export const ChatTurn = memo(function ChatTurn({
   onCite: (c: Citation) => void
 }) {
   const first = index === 0
+  const turnScope = `chat-${index + 1}`
   const [asked] = useState(turn.status === 'searching') // asked on this page, not reopened with the conversation
   // A finished answer as the server linked it and checked its citations. One still streaming is linked here meanwhile, its
   // markers shown as citations until the server's list replaces them; one that never finished keeps its links, as plain links.
@@ -62,7 +63,14 @@ export const ChatTurn = memo(function ChatTurn({
           </Status>
         )}
         {turn.codemap ? (
-          <CodemapView map={turn.codemap} repo={repo} top={first ? 'h2' : 'h3'} selected={selected} onCite={onCite} />
+          <CodemapView
+            map={turn.codemap}
+            repo={repo}
+            top={first ? 'h2' : 'h3'}
+            turnScope={turnScope}
+            selected={selected}
+            onCite={onCite}
+          />
         ) : turn.answer ? (
           <Markdown
             text={shown.text}
@@ -70,7 +78,7 @@ export const ChatTurn = memo(function ChatTurn({
             repo={repo}
             onCite={onCite}
             top={first ? 'h2' : 'h3'}
-            headingScope={`chat-${index + 1}`}
+            headingScope={turnScope}
           />
         ) : turn.status === 'searching' || turn.status === 'answering' ? (
           <>

@@ -37,12 +37,14 @@ export function CodemapView({
   map,
   repo,
   top,
+  turnScope,
   selected,
   onCite,
 }: {
   map: Codemap
   repo: Repo
   top: 'h2' | 'h3'
+  turnScope: string
   selected: Citation | null
   onCite: (c: Citation) => void
 }) {
@@ -76,12 +78,13 @@ export function CodemapView({
       </div>
       {/* Both views stay mounted once shown, so the opened guides and the drawn diagram outlast a switch. */}
       <TabsContent value="list" forceMount className="grid gap-7 data-[state=inactive]:hidden">
-        {map.traces.map((t) => (
+        {map.traces.map((t, i) => (
           <TraceBlock
             key={t.id}
             trace={t}
             repo={repo}
             heading={top === 'h2' ? 'h3' : 'h4'}
+            footnoteScope={`${turnScope}-trace-${i + 1}`}
             shown={shown}
             onOpen={open}
           />
@@ -102,12 +105,14 @@ function TraceBlock({
   trace,
   repo,
   heading: Heading,
+  footnoteScope,
   shown,
   onOpen,
 }: {
   trace: CodemapTrace
   repo: Repo
   heading: 'h3' | 'h4'
+  footnoteScope: string
   shown: (l: CodemapLocation) => boolean
   onOpen: (l: CodemapLocation) => void
 }) {
@@ -184,6 +189,7 @@ function TraceBlock({
                     repo={repo}
                     onCite={() => {}}
                     top={Heading === 'h3' ? 'h4' : 'h5'}
+                    footnoteScope={footnoteScope}
                   />
                 </motion.div>
               )}

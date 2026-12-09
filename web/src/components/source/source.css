@@ -66,6 +66,11 @@
   margin-top: 0;
 }
 
+:where(.markdown) [data-footnote-ref],
+:where(.markdown [data-footnotes]) > ol > li {
+  scroll-margin-top: 5rem;
+}
+
 .markdown h1,
 .markdown h2,
 .markdown h3,
