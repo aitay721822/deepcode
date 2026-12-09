@@ -41,7 +41,7 @@ func decl(x *syntax.Extractor, n *sitter.Node) []Symbol {
 		}
 		return out
 	case "class_declaration", "abstract_class_declaration", "class":
-		return x.Named(n, n, "class", x.Block(n.ChildByFieldName("body")))
+		return classSymbol(x, n, n, n)
 	case "method_definition", "abstract_method_signature":
 		return x.Named(n, n, "method", nil)
 	case "public_field_definition", "field_definition": // handler = () => {...}
@@ -94,19 +94,23 @@ func decl(x *syntax.Extractor, n *sitter.Node) []Symbol {
 			if d.Kind() != "variable_declarator" || !isFunction(v) {
 				continue
 			}
-			kind := "function"
-			if v.Kind() == "class" {
-				kind = "class"
-			}
 			span := d
 			if n.NamedChildCount() == 1 {
 				span = n
 			}
-			out = append(out, x.Symbol(d.ChildByFieldName("name"), span, kind, nil)...)
+			if v.Kind() == "class" {
+				out = append(out, classSymbol(x, d, span, v)...)
+			} else {
+				out = append(out, x.Named(d, span, "function", nil)...)
+			}
 		}
 		return out
 	}
 	return nil
+}
+
+func classSymbol(x *syntax.Extractor, binding, span, class *sitter.Node) []Symbol {
+	return x.Named(binding, span, "class", x.Block(class.ChildByFieldName("body")))
 }
 
 // member is a function, or class, assigned to members in statement stmt, as
