@@ -67,8 +67,9 @@ type File struct {
 // 4, JavaScript's functions assigned to members (res.send = function send),
 // and a JSDoc a blank line above its declaration; 5, Markdown's generated
 // mark and its mdBook includes as imports; 6, Python's functions, classes and
-// imports; 7, the names each file calls.
-const Version = 7
+// imports; 7, the names each file calls; 8, methods of JS/TS classes bound to
+// variables.
+const Version = 8
 
 // HasGrammar reports whether Parse reads lang's declarations and imports with
 // a grammar; Markdown's sections and includes it reads without (markdown).

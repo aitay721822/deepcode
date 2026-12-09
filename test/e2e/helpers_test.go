@@ -70,6 +70,31 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
+type syncResponse struct {
+	UpToDate bool      `json:"upToDate"`
+	Job      *jobs.Job `json:"job"`
+}
+
+func syncAnalyzerUpgrade(t *testing.T, admin *client, repoPath, sha, snapshotID string) {
+	t.Helper()
+	var synced syncResponse
+	if code := admin.post(repoPath+"/sync", `{}`, &synced); code != http.StatusAccepted ||
+		synced.Job == nil || synced.Job.Kind != jobs.KindIndex || synced.Job.CommitSHA != sha {
+		t.Fatalf("sync with an older analyzer: %d %+v", code, synced)
+	}
+	waitFor(t, "reanalysis of the upgraded snapshot", func() bool {
+		var job jobs.Job
+		admin.get("/api/jobs/"+synced.Job.PublicID, &job)
+		failIfJobFailed(t, &job)
+		return job.Finished()
+	})
+	var repo repoView
+	admin.get(repoPath, &repo)
+	if repo.Snapshot == nil || repo.Snapshot.ID != snapshotID || repo.Snapshot.CommitSHA != sha || repo.Snapshot.WikiStatus != "ready" {
+		t.Fatalf("reanalysis did not preserve the published snapshot and wiki: %+v", repo.Snapshot)
+	}
+}
+
 // client is one browser: its cookie jar holds the session.
 type client struct {
 	t    *testing.T

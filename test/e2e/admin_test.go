@@ -476,10 +476,8 @@ func TestUpgrade(t *testing.T) {
 		len(stored.Messages[1].Citations) == 0 {
 		t.Fatalf("v0.1.0's data: repository %+v, wiki %s with %d pages, conversation %+v", repo, wk.Status, len(wk.Pages), stored)
 	}
-	var synced struct {
-		UpToDate bool      `json:"upToDate"`
-		Job      *jobs.Job `json:"job"`
-	}
+	syncAnalyzerUpgrade(t, admin, repoPath, sha1, repo.Snapshot.ID)
+	var synced syncResponse
 	if code := admin.post(repoPath+"/sync", `{}`, &synced); code != http.StatusOK || !synced.UpToDate {
 		t.Fatalf("sync with nothing new on v0.1.0's snapshot: %d %+v", code, synced)
 	}
