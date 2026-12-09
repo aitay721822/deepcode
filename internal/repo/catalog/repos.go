@@ -70,31 +70,6 @@ func (c *Catalog) withJobs(ctx context.Context, list []Repo) ([]Repo, error) {
 	return list, nil
 }
 
-// Tracked returns the branch a user set, "" when the repository follows its
-// remote's HEAD.
-func (c *Catalog) Tracked(ctx context.Context, id int64) (string, error) {
-	tracked, _, err := c.Store.Branch(ctx, id)
-	if errors.Is(err, ErrNotFound) {
-		return "", failf(ErrNotFound, "找不到 Repository")
-	}
-	return tracked, err
-}
-
-// Branch returns the branch repository id follows: the one a user set, else
-// its default, "" when neither is known.
-func (c *Catalog) Branch(ctx context.Context, id int64) (string, error) {
-	tracked, def, err := c.Store.Branch(ctx, id)
-	if errors.Is(err, ErrNotFound) {
-		return "", failf(ErrNotFound, "找不到 Repository")
-	} else if err != nil {
-		return "", err
-	}
-	if tracked != "" {
-		return tracked, nil
-	}
-	return def, nil
-}
-
 // Branches returns the remote's branch names, sorted.
 func (c *Catalog) Branches(ctx context.Context, id int64) ([]string, error) {
 	remote, err := c.Servers.Remote(ctx, id)

@@ -89,15 +89,26 @@ func (c *Catalog) add(ctx context.Context, srv gitserver.Server, url string, met
 // nil job means it is up to date. Unchanged files and vectors are
 // reused by the indexer.
 func (c *Catalog) Sync(ctx context.Context, id int64) (*jobs.Job, error) {
+	job, _, err := c.sync(ctx, id, "")
+	return job, err
+}
+
+// SyncPush syncs only if the pushed branch is the one the repository follows.
+// The bool reports a match, even if the repository is already up to date.
+func (c *Catalog) SyncPush(ctx context.Context, id int64, branch string) (*jobs.Job, bool, error) {
+	return c.sync(ctx, id, branch)
+}
+
+func (c *Catalog) sync(ctx context.Context, id int64, pushBranch string) (*jobs.Job, bool, error) {
 	pub, err := c.Store.Published(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return nil, failf(ErrNotFound, "找不到 Repository")
+		return nil, false, failf(ErrNotFound, "找不到 Repository")
 	} else if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	head, err := c.syncHead(ctx, id)
-	if err != nil {
-		return nil, err
+	head, err := c.head(ctx, id, pushBranch, lsRemoteFailed)
+	if err != nil || head == "" {
+		return nil, false, err
 	}
 	var job jobs.Job
 	switch {
@@ -108,41 +119,23 @@ func (c *Catalog) Sync(ctx context.Context, id int64) (*jobs.Job, error) {
 		// still queued or running is returned as it is.
 		job, err = c.Queue.EnqueueWiki(ctx, id, head)
 	default:
-		return nil, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	return &job, nil
+	return &job, true, nil
 }
 
 // Rebuild queues the full re-index of repository id at its remote HEAD
 // (indexer.Rebuild), even when it is up to date. Asked again while it is
 // queued or running, it returns that job.
 func (c *Catalog) Rebuild(ctx context.Context, id int64) (jobs.Job, error) {
-	head, err := c.syncHead(ctx, id)
+	head, err := c.head(ctx, id, "", lsRemoteFailed)
 	if err != nil {
 		return jobs.Job{}, err
 	}
 	return c.Queue.EnqueueReindex(ctx, id, head, c.EmbedModel)
-}
-
-// syncHead is the commit repository id's tracked branch points at on its
-// remote, with Sync's error when git cannot tell.
-func (c *Catalog) syncHead(ctx context.Context, id int64) (string, error) {
-	remote, err := c.Servers.Remote(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	branch, err := c.Tracked(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	head, err := c.head(ctx, remote, branch)
-	if err != nil {
-		return "", lsRemoteFailed(err)
-	}
-	return head, nil
 }
 
 // Poll is the poller's Sync: it queues the index job of repository id when
@@ -154,15 +147,7 @@ func (c *Catalog) syncHead(ctx context.Context, id int64) (string, error) {
 // embedding model and a failed wiki are left to a Sync too. Its errors go to
 // the server log only, so git's own words are kept, unlike Sync's.
 func (c *Catalog) Poll(ctx context.Context, id int64) (*jobs.Job, error) {
-	remote, err := c.Servers.Remote(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	branch, err := c.Tracked(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	head, err := c.head(ctx, remote, branch)
+	head, err := c.head(ctx, id, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -189,12 +174,45 @@ func (c *Catalog) Poll(ctx context.Context, id int64) (*jobs.Job, error) {
 	return &job, nil
 }
 
-// head is the commit the remote's branch points at; "" is its HEAD.
-func (c *Catalog) head(ctx context.Context, remote git.Remote, branch string) (string, error) {
-	if branch == "" {
-		return c.Git.LsRemote(ctx, remote)
+// head resolves the commit to sync, or "" if the pushed branch is not followed.
+// The poller leaves gitError nil to keep git's diagnostic for its log.
+func (c *Catalog) head(ctx context.Context, id int64, pushBranch string, gitError func(error) error) (string, error) {
+	tracked, cached, err := c.Store.Branch(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return "", failf(ErrNotFound, "找不到 Repository")
+	} else if err != nil {
+		return "", err
 	}
-	return c.Git.LsRemoteRef(ctx, remote, branch)
+	if tracked != "" && pushBranch != "" && tracked != pushBranch {
+		return "", nil
+	}
+	remote, err := c.Servers.Remote(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	var sha, branch string
+	if tracked != "" {
+		sha, err = c.Git.LsRemoteRef(ctx, remote, tracked)
+	} else {
+		sha, branch, err = c.Git.LsRemoteHEAD(ctx, remote)
+	}
+	if err != nil {
+		if gitError != nil {
+			err = gitError(err)
+		}
+		return "", err
+	}
+	if tracked == "" {
+		if branch != "" && branch != cached {
+			if err := c.Store.RefreshDefaultBranch(ctx, id, cached, branch); err != nil {
+				return "", err
+			}
+		}
+		if pushBranch != "" && pushBranch != branch {
+			return "", nil
+		}
+	}
+	return sha, nil
 }
 
 // lsRemoteFailed reports an empty repository or missing branch as such.

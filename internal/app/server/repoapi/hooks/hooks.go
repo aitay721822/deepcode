@@ -139,19 +139,17 @@ func (a *API) receive(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Webhook 內容不是 JSON"})
 		return
 	}
-	branch, err := a.Catalog.Branch(ctx, id)
-	if err != nil {
-		httpx.InternalError(c, err)
-		return
-	}
-	if push.Ref != "refs/heads/"+branch || push.After == "" || strings.Trim(push.After, "0") == "" {
+	branch, ok := strings.CutPrefix(push.Ref, "refs/heads/")
+	if !ok || branch == "" || strings.Trim(push.After, "0") == "" {
 		c.JSON(http.StatusOK, gin.H{"ignored": true})
 		return
 	}
-	job, err := a.Catalog.Sync(ctx, id)
+	job, matched, err := a.Catalog.SyncPush(ctx, id, branch)
 	switch {
 	case err != nil:
 		httpx.DomainError(c, err)
+	case !matched:
+		c.JSON(http.StatusOK, gin.H{"ignored": true})
 	case job == nil:
 		c.JSON(http.StatusOK, gin.H{"upToDate": true})
 	default:
