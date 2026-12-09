@@ -158,20 +158,34 @@ func (g *Client) env(ctx context.Context, auth Remote) []string {
 
 // LsRemote returns the commit SHA the remote's HEAD points at.
 func (g *Client) LsRemote(ctx context.Context, remote Remote) (string, error) {
+	sha, _, err := g.LsRemoteHEAD(ctx, remote)
+	return sha, err
+}
+
+// LsRemoteHEAD returns the remote HEAD's commit and its branch, if advertised.
+func (g *Client) LsRemoteHEAD(ctx context.Context, remote Remote) (sha, branch string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute) // one line to read; a hung server must not hold the request
 	defer cancel()
-	out, err := g.run(ctx, remote, "-c", "credential.helper=", "ls-remote", remote.URL, "HEAD")
+	out, err := g.run(ctx, remote, "-c", "credential.helper=", "ls-remote", "--symref", remote.URL, "HEAD")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, line := range strings.Split(string(out), "\n") { // the pattern also matches refs ending in /HEAD
-		sha, ref, _ := strings.Cut(line, "\t")
+		value, ref, _ := strings.Cut(line, "\t")
+		if ref != "HEAD" {
+			continue
+		}
 		// SHA-1 or SHA-256 in hex: the server's answer goes on git's command lines.
-		if ref == "HEAD" && (len(sha) == 40 || len(sha) == 64) && strings.Trim(sha, "0123456789abcdef") == "" {
-			return sha, nil
+		if name, ok := strings.CutPrefix(value, "ref: refs/heads/"); ok {
+			branch = name
+		} else if (len(value) == 40 || len(value) == 64) && strings.Trim(value, "0123456789abcdef") == "" {
+			sha = value
 		}
 	}
-	return "", ErrEmpty // no HEAD line when there is no commit
+	if sha == "" {
+		return "", "", ErrEmpty // no HEAD commit
+	}
+	return sha, branch, nil
 }
 
 // LsRemoteRef returns the commit SHA the remote's branch points at.

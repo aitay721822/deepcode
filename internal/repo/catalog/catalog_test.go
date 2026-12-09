@@ -62,7 +62,7 @@ func TestPoll(t *testing.T) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	exec(`INSERT INTO repositories(id, url, owner, name) VALUES (1, 'https://github.com/acme/demo', 'acme', 'demo')`)
+	exec(`INSERT INTO repositories(id, url, owner, name, default_branch) VALUES (1, 'https://github.com/acme/demo', 'acme', 'demo', 'main')`)
 	bus, err := events.New()
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +104,14 @@ func TestPoll(t *testing.T) {
 	if again := poll(); again != nil {
 		t.Fatalf("the published commit polled: %+v", again)
 	}
+	run("branch", "-m", "main", "trunk")
+	if again := poll(); again != nil {
+		t.Fatalf("a rename at the published commit queued a job: %+v", again)
+	}
+	if repo, err := c.Get(ctx, 1); err != nil || repo.DefaultBranch != "trunk" {
+		t.Errorf("default branch after poll = %q, %v; want trunk", repo.DefaultBranch, err)
+	}
+	run("branch", "-m", "trunk", "main")
 	exec(`UPDATE snapshots SET analyzer = 0 WHERE id = 1`) // as before this version, which reads more of it
 	if again := poll(); again == nil || again.ID != j1.ID || again.Status != jobs.StatusQueued {
 		t.Fatalf("the published commit an older analyzer read polled: %+v", again)
@@ -140,11 +148,15 @@ func TestPoll(t *testing.T) {
 
 	// A wiki left generating by a job that ended after a restart is written again; one queued is returned as it is.
 	run("update-ref", "refs/heads/main", third)
+	run("branch", "-m", "main", "stable")
 	exec(`UPDATE snapshots SET embedding_model = 'fake-embed', wiki_status = 'generating' WHERE id = 2`)
 	c.ChatModel = "chat"
 	wiki, err := c.Sync(ctx, 1)
 	if again, _ := c.Sync(ctx, 1); err != nil || wiki == nil || wiki.Kind != jobs.KindWiki || again == nil || again.ID != wiki.ID {
 		t.Fatalf("Sync of a wiki left generating: %+v, then %+v, %v", wiki, again, err)
+	}
+	if repo, err := c.Get(ctx, 1); err != nil || repo.DefaultBranch != "stable" {
+		t.Errorf("default branch after sync = %q, %v; want stable", repo.DefaultBranch, err)
 	}
 }
 
