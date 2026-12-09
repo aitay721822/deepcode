@@ -48,7 +48,7 @@ export function WikiArticle({
       return id
     }
     const headings = (selector: string) => [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])]
-    const items = headings('.markdown h2, .markdown h3').map((h) => {
+    const items = headings('.markdown h2:not(section[data-footnotes] > h2), .markdown h3').map((h) => {
       const text = headingText(h)
       return { id: name(h, text), text, level: h.tagName === 'H3' ? 3 : 2 }
     })

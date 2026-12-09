@@ -1,5 +1,5 @@
-import { createContext, type ReactNode, useContext } from 'react'
-import ReactMarkdown from 'react-markdown'
+import { type ComponentPropsWithoutRef, createContext, type ReactNode, useContext, useId } from 'react'
+import ReactMarkdown, { type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { codePoint, highlight, splitHidden } from '../../lib/style/highlight'
 import { decode, headingId } from '../../lib/url'
@@ -46,10 +46,23 @@ function headingText(node: Hast): string {
   return node.children?.map(headingText).join('') ?? ''
 }
 
-function nameHeadings(scope: string) {
+function nameFootnoteLabel(id: string) {
+  const walk = (node: Hast) => {
+    if (node.properties?.dataFootnoteRef === true) node.properties.ariaDescribedBy = [id]
+    if (node.properties?.dataFootnotes === true) {
+      const label = node.children?.find((child) => child.properties?.id === 'footnote-label')
+      if (label?.properties) label.properties.id = id
+    }
+    node.children?.forEach(walk)
+  }
+  return walk
+}
+
+function nameHeadings(scope?: string) {
+  if (!scope) return
   const used = new Set<string>()
   const walk = (node: Hast) => {
-    if (node.tagName && /^h[1-6]$/.test(node.tagName)) {
+    if (node.tagName && /^h[1-6]$/.test(node.tagName) && !node.properties?.id) {
       const base = scopedHeadingId(headingText(node), scope)
       let id = base
       for (let n = 1; used.has(id); n++) id = `${base}-${n}`
@@ -116,8 +129,17 @@ const Cites = createContext<{
   headingScope?: string
 } | null>(null)
 
-function Link({ href, children }: { href?: string; children?: ReactNode }) {
+function Link({ node, href, children, ...props }: ComponentPropsWithoutRef<'a'> & ExtraProps) {
   const cites = useContext(Cites)
+  if (
+    href?.startsWith('#') &&
+    (node?.properties.dataFootnoteRef === true || node?.properties.dataFootnoteBackref !== undefined)
+  )
+    return (
+      <a {...props} href={href}>
+        {children}
+      </a>
+    )
   const c = cites && parseCitation(href, cites.repo)
   // The model can write a link into the source itself; only one the citations hold was checked.
   if (c && cites.citations.some((v) => v.path === c.path && v.startLine === c.startLine && v.endLine === c.endLine)) {
@@ -181,12 +203,18 @@ export function Markdown({
   top?: 'h2' | 'h3' | 'h4' | 'h5'
   headingScope?: string
 }) {
+  const footnotePrefix = `user-content-${useId()}-`
   return (
     <div className="markdown">
       <Cites value={{ citations, repo, onCite, headingScope }}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
-          rehypePlugins={headingScope ? [[nameHeadings, headingScope], revealHidden] : [revealHidden]}
+          remarkRehypeOptions={{ clobberPrefix: footnotePrefix }}
+          rehypePlugins={[
+            [nameFootnoteLabel, `${footnotePrefix}footnote-label`],
+            [nameHeadings, headingScope],
+            revealHidden,
+          ]}
           components={top ? { ...Object.fromEntries(above[top].map((h) => [h, top])), ...parts } : parts}
         >
           {text}
