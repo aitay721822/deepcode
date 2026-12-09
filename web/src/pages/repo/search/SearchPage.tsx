@@ -114,7 +114,7 @@ export function SearchPage({ id, conversationId }: { id: string; conversationId?
               // biome-ignore lint/suspicious/noArrayIndexKey: a turn is its place in the conversation; turns are only appended
               key={i}
               turn={t}
-              first={i === 0}
+              index={i}
               repo={repo}
               sha={conv?.commitSha ?? ''}
               selected={t.codemap ? selected : null} // the other turns, memoised, stay put as it changes
