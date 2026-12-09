@@ -1,4 +1,4 @@
-import { type ComponentPropsWithoutRef, createContext, type ReactNode, useContext, useId } from 'react'
+import { type ComponentPropsWithoutRef, createContext, type ReactNode, useContext } from 'react'
 import ReactMarkdown, { type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { codePoint, highlight, splitHidden } from '../../lib/style/highlight'
@@ -195,6 +195,7 @@ export function Markdown({
   onCite,
   top,
   headingScope,
+  footnoteScope = headingScope,
 }: {
   text: string
   citations: Citation[]
@@ -202,8 +203,9 @@ export function Markdown({
   onCite: (c: CiteTarget) => void
   top?: 'h2' | 'h3' | 'h4' | 'h5'
   headingScope?: string
+  footnoteScope?: string
 }) {
-  const footnotePrefix = `user-content-${useId()}-`
+  const footnotePrefix = footnoteScope ? `user-content-${footnoteScope}-` : 'user-content-'
   return (
     <div className="markdown">
       <Cites value={{ citations, repo, onCite, headingScope }}>

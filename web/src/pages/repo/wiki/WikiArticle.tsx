@@ -55,11 +55,16 @@ export function WikiArticle({
     // Deeper headings are linked to but stay out of the outline; named after it, they never take a section's id.
     for (const h of headings('.markdown h4, .markdown h5, .markdown h6')) name(h, headingText(h))
     let cancelled = false
-    const target = decode(hash.slice(1))
-    if (used.has(target) && (scrolled.current?.content !== page.content || scrolled.current.hash !== hash)) {
+    const raw = hash.slice(1)
+    const target = document.getElementById(raw) ?? document.getElementById(decode(raw))
+    if (
+      target &&
+      ref.current?.contains(target) &&
+      (scrolled.current?.content !== page.content || scrolled.current.hash !== hash)
+    ) {
       const scroll = () => {
         if (cancelled || location.hash !== hash) return
-        document.getElementById(target)?.scrollIntoView({ block: 'start' })
+        target.scrollIntoView({ block: 'start' })
         scrolled.current = { content: page.content, hash }
       }
       requestAnimationFrame(() => {

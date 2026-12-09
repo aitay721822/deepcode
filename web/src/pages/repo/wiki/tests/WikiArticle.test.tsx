@@ -108,14 +108,16 @@ it('scrolls to a deeper heading the fragment names', () => {
 it('links a Wiki footnote and its return anchor without rewriting an ordinary heading link', () => {
   const content = '[Setup](#setup)\n\n## Setup\n\nUse the default.[^default]\n\n[^default]: The default is five.'
   const onToc = vi.fn()
-  const { getByRole } = render(
-    <WikiArticle
-      {...props}
-      page={{ ...page, content }}
-      repo={{ url: 'https://github.com/acme/demo' } as Repo}
-      onToc={onToc}
-    />,
-  )
+  const renderPage = () =>
+    render(
+      <WikiArticle
+        {...props}
+        page={{ ...page, content }}
+        repo={{ url: 'https://github.com/acme/demo' } as Repo}
+        onToc={onToc}
+      />,
+    )
+  const { getByRole, unmount } = renderPage()
   const target = (link: HTMLElement) => {
     const href = link.getAttribute('href') ?? ''
     expect(href).toMatch(/^#.+/)
@@ -136,4 +138,12 @@ it('links a Wiki footnote and its return anchor without rewriting an ordinary he
   const label = getByRole('heading', { name: 'Footnotes' })
   expect.soft(document.getElementById(reference.getAttribute('aria-describedby') ?? '')).toBe(label)
   expect.soft(onToc).toHaveBeenLastCalledWith([{ id: heading.id, text: 'Setup', level: 2 }])
+
+  const hash = reference.getAttribute('href') ?? ''
+  unmount()
+  window.history.replaceState(null, '', `/${hash}`)
+  const reopened = renderPage()
+  expect(reopened.getByRole('link', { name: '1' }).getAttribute('href')).toBe(hash)
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  expect(scrollIntoView.mock.instances[0]).toBe(reopened.getByRole('listitem'))
 })
