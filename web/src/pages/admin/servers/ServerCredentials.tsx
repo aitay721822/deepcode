@@ -41,6 +41,7 @@ export function ServerCredentials({
   onChange: (change: Partial<Credentials>) => void
 }) {
   const stored = storedMethod(server)
+  const canClearToken = server?.hasToken && value.method === stored
   const keepsSecret = value.method === stored && value.clientId.trim() === server?.clientId && server.hasClientSecret
   return (
     <>
@@ -69,7 +70,7 @@ export function ServerCredentials({
             type="password"
             autoComplete="new-password"
             value={value.token}
-            disabled={value.clearToken}
+            disabled={canClearToken && value.clearToken}
             onChange={(e) => onChange({ token: e.target.value })}
             placeholder={
               server?.hasToken && stored === 'token' ? '留空則保留目前的 Token' : '用於私有 Repository 及較高的速率限制'
@@ -107,7 +108,7 @@ export function ServerCredentials({
           </Field>
         </>
       )}
-      {server?.hasToken && value.method === stored && (
+      {canClearToken && (
         <Label className="font-normal">
           <Checkbox checked={value.clearToken} onCheckedChange={(c) => onChange({ clearToken: c === true })} />
           {stored === 'oauth' ? '取消授權（移除授權取得的 Token）' : '移除已儲存的 Token'}
