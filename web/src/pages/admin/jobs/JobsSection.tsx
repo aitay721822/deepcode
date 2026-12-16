@@ -1,5 +1,5 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { listJobs, watchJobs } from '../../../api/admin/jobs'
 import type { StreamState } from '../../../api/client'
 import { isActive, jobFraction, stageText } from '../../../components/repo/jobStage'
@@ -21,6 +21,7 @@ import { StreamNotice } from './StreamNotice'
 
 const statuses: Job['status'][] = ['queued', 'running', 'succeeded', 'failed']
 const ALL = 'all' // the filter's value for every status
+const LIMIT = 100 // as many as the API lists
 
 /** The loaded list with the live changes laid over it (the newer of the two wins), newest job first. */
 function merge(loaded: JobRow[], live: Map<string, JobRow>) {
@@ -31,6 +32,12 @@ function merge(loaded: JobRow[], live: Map<string, JobRow>) {
     if (!now || j.updatedAt > now.updatedAt) rows.set(j.id, j)
   }
   return [...rows.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) // newest first, as the server lists them
+}
+
+function windowOf(loaded: JobRow[], live: Map<string, JobRow>, status: Job['status'] | '') {
+  return merge(loaded, live)
+    .filter((j) => !status || j.status === status)
+    .slice(0, LIMIT)
 }
 
 /** A job's page, carrying the list's filter so its way back returns to the same list. */
@@ -58,9 +65,11 @@ export function JobsSection() {
       replace: true,
       resetScroll: false,
     })
-  const { data, error, reload } = useApi(`admin:jobs:${status}`, () => listJobs(status))
+  const { data, error, loading, reload } = useApi(`admin:jobs:${status}`, () => listJobs(status))
   const [live, setLive] = useState(() => new Map<string, JobRow>())
+  const checked = useRef<{ status: typeof status; data: JobRow[]; live: typeof live; full: boolean }>(undefined)
   const reloadJobs = useCallback(() => {
+    checked.current = undefined
     setLive(new Map())
     reload()
   }, [reload])
@@ -81,14 +90,21 @@ export function JobsSection() {
       },
     )
   }, [attempt, reloadJobs, refresh])
-  // As many as a load lists (the API's 100), however many jobs a tab left open for days has seen.
-  const rows = useMemo(
-    () =>
-      merge(data ?? [], live)
-        .filter((j) => !status || j.status === status)
-        .slice(0, 100),
-    [data, live, status],
-  )
+  const rows = useMemo(() => windowOf(data ?? [], live, status), [data, live, status])
+  useEffect(() => {
+    if (!status || !data) {
+      checked.current = undefined
+      return
+    }
+    if (loading) return
+    const previous = checked.current
+    const full = rows.length === LIMIT
+    checked.current = { status, data, live, full }
+    if (!previous || previous.status !== status || previous.live === live || full) return
+    // Compare against the latest response so changes during a backfill only invalidate it if they still leave a vacancy.
+    const wasFull = previous.data === data ? previous.full : windowOf(data, previous.live, status).length === LIMIT
+    if (wasFull) reload()
+  }, [data, live, loading, reload, rows.length, status])
 
   return (
     <section>
