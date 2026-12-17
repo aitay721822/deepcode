@@ -132,10 +132,14 @@ type moduleCandidate struct {
 	path, root string
 }
 
+type rootedModule struct {
+	name, root string
+}
+
 // modules maps module names to their files, and each file to its module names
 // and deepest source root.
-func modules(files map[string][]string, roots []string) (map[string][]moduleCandidate, map[string][]string, map[string]string) {
-	mods, fileMods, fileRoots := map[string][]moduleCandidate{}, map[string][]string{}, map[string]string{}
+func modules(files map[string][]string, roots []string) (map[string][]moduleCandidate, map[string][]rootedModule, map[string]string) {
+	mods, fileMods, fileRoots := map[string][]moduleCandidate{}, map[string][]rootedModule{}, map[string]string{}
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		if strings.HasSuffix(p, ".py") {
@@ -160,9 +164,7 @@ func modules(files map[string][]string, roots []string) (map[string][]moduleCand
 				continue
 			}
 			mods[name] = append(mods[name], moduleCandidate{path: p, root: root})
-			if !contains(fileMods[p], name) {
-				fileMods[p] = append(fileMods[p], name)
-			}
+			fileMods[p] = append(fileMods[p], rootedModule{name: name, root: root})
 		}
 	}
 	return mods, fileMods, fileRoots
@@ -179,7 +181,7 @@ func moduleName(rel string) string {
 }
 
 // targets are the files a fact in file src names.
-func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods map[string][]string) []string {
+func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods map[string][]rootedModule) []string {
 	switch {
 	case strings.HasPrefix(fact, "module:"):
 		return at(mods[strings.TrimPrefix(fact, "module:")], root)
@@ -188,7 +190,7 @@ func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods
 		if strings.HasPrefix(mod, ".") {
 			var out []string
 			for _, cand := range relative(src, mod, fileMods) {
-				out = append(out, at(mods[cand], root)...)
+				out = append(out, atRoot(mods[cand.name], cand.root)...)
 			}
 			return out
 		}
@@ -198,10 +200,10 @@ func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods
 		if strings.HasPrefix(mod, ".") {
 			var out []string
 			for _, cand := range relative(src, mod, fileMods) {
-				if got := at(mods[cand], root); len(got) > 0 { // a submodule
+				if got := atRoot(mods[cand.name], cand.root); len(got) > 0 { // a submodule
 					out = append(out, got...)
 				} else {
-					out = append(out, at(mods[parent(cand)], root)...)
+					out = append(out, atRoot(mods[parent(cand.name)], cand.root)...)
 				}
 			}
 			return out
@@ -214,10 +216,24 @@ func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods
 	return nil
 }
 
-// at prefers the importer's root, then a package over a module, then path order.
 func at(candidates []moduleCandidate, root string) []string {
+	if best := preferred(candidates, root); best.path != "" {
+		return []string{best.path}
+	}
+	return nil
+}
+
+func atRoot(candidates []moduleCandidate, root string) []string {
+	if best := preferred(candidates, root); best.path != "" && best.root == root {
+		return []string{best.path}
+	}
+	return nil
+}
+
+// preferred prefers the given root, then a package over a module, then path order.
+func preferred(candidates []moduleCandidate, root string) moduleCandidate {
 	if len(candidates) == 0 {
-		return nil
+		return moduleCandidate{}
 	}
 	best := candidates[0]
 	for _, cand := range candidates[1:] {
@@ -229,31 +245,25 @@ func at(candidates []moduleCandidate, root string) []string {
 			best = cand
 		}
 	}
-	return []string{best.path}
+	return best
 }
 
 // relative resolves a dotted-relative module (".x", "..pkg", ".pkg.y")
 // against src's package to the module names it may mean. A file pkg/mod.py is
 // in pkg; pkg/__init__.py is pkg.
-func relative(src, mod string, fileMods map[string][]string) []string {
+func relative(src, mod string, fileMods map[string][]rootedModule) []rootedModule {
 	suffix := strings.TrimLeft(mod, ".")
 	dots := len(mod) - len(suffix)
-	var out []string
+	var out []rootedModule
 	for _, own := range fileMods[src] {
-		pkg := own
+		pkg := own.name
 		if !strings.HasSuffix(src, "/__init__.py") && src != "__init__.py" {
-			pkg = parent(own)
+			pkg = parent(pkg)
 		}
 		for range dots - 1 {
 			pkg = parent(pkg)
 		}
-		cand := pkg
-		if suffix != "" {
-			cand = join(pkg, suffix)
-		}
-		if !contains(out, cand) {
-			out = append(out, cand)
-		}
+		out = append(out, rootedModule{name: join(pkg, suffix), root: own.root})
 	}
 	return out
 }
@@ -275,14 +285,4 @@ func join(dir, rel string) string {
 		return dir
 	}
 	return dir + "." + rel
-}
-
-// contains reports whether list holds s.
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
