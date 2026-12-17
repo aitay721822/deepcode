@@ -21,6 +21,12 @@ import (
 func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 	sourceRoots := roots(files, configs)
 	mods, fileRoots := modules(files, sourceRoots)
+	var plainRoots []string
+	for _, root := range sourceRoots {
+		if root.prefix == "" {
+			plainRoots = append(plainRoots, root.dir)
+		}
+	}
 	seen := map[[2]string]bool{}
 	var out [][2]string
 	for src, facts := range files {
@@ -28,7 +34,7 @@ func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 			continue
 		}
 		for _, f := range facts {
-			for _, dst := range targets(src, f, fileRoots[src], mods, files, sourceRoots) {
+			for _, dst := range targets(src, f, fileRoots[src], mods, files, plainRoots) {
 				if dst == src || seen[[2]string{src, dst}] {
 					continue
 				}
@@ -46,35 +52,54 @@ func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 	return out
 }
 
+type sourceRoot struct {
+	dir, prefix string
+}
+
 // roots are the directories a module path may start at: the repository root,
 // each src/ tree, and those a Python package setting names.
-func roots(files map[string][]string, configs map[string]string) []string {
-	set := map[string]bool{"": true}
-	for p := range files {
-		for i, part := range strings.Split(p, "/") {
-			if part == "src" {
-				set[strings.Join(strings.Split(p, "/")[:i+1], "/")] = true
-			}
-		}
-	}
+func roots(files map[string][]string, configs map[string]string) []sourceRoot {
+	set := map[sourceRoot]bool{}
+	named := map[string]bool{}
 	for p, text := range configs {
 		dir := path.Dir(p)
 		for _, where := range wheres(path.Base(p), text) {
-			if path.IsAbs(where) {
+			if path.IsAbs(where.dir) {
 				continue
 			}
-			root := path.Join(dir, where)
-			if root == "." || root == ".." || strings.HasPrefix(root, "../") {
+			root := path.Join(dir, where.dir)
+			if root == ".." || strings.HasPrefix(root, "../") {
 				continue
 			}
-			set[root] = true
+			if root == "." {
+				root = ""
+			}
+			where.dir = root
+			set[where] = true
+			if where.prefix != "" {
+				named[where.dir] = true
+			}
 		}
 	}
-	out := make([]string, 0, len(set))
+	if !named[""] {
+		set[sourceRoot{}] = true
+	}
+	for p := range files {
+		parts := strings.Split(p, "/")
+		for i, part := range parts {
+			if part == "src" {
+				dir := strings.Join(parts[:i+1], "/")
+				if !named[dir] {
+					set[sourceRoot{dir: dir}] = true
+				}
+			}
+		}
+	}
+	out := make([]sourceRoot, 0, len(set))
 	for r := range set {
 		out = append(out, r)
 	}
-	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) }) // the deepest first
+	sort.Slice(out, func(i, j int) bool { return len(out[i].dir) > len(out[j].dir) }) // the deepest first
 	return out
 }
 
@@ -85,7 +110,7 @@ var whereInlineRe = regexp.MustCompile(`where\s*=\s*["']([^"']+)["']`)
 
 // wheres are the source roots a Python package setting names, relative to its
 // file's directory.
-func wheres(base, text string) []string {
+func wheres(base, text string) []sourceRoot {
 	switch base {
 	case "pyproject.toml":
 		var m struct {
@@ -106,27 +131,29 @@ func wheres(base, text string) []string {
 		if toml.Unmarshal([]byte(text), &m) != nil {
 			return nil
 		}
-		var out []string
-		for _, dir := range m.Tool.Setuptools.PackageDir {
-			out = append(out, dir)
+		var out []sourceRoot
+		for prefix, dir := range m.Tool.Setuptools.PackageDir {
+			out = append(out, sourceRoot{dir: dir, prefix: prefix})
 		}
-		out = append(out, m.Tool.Setuptools.Packages.Find.Where...)
+		for _, dir := range m.Tool.Setuptools.Packages.Find.Where {
+			out = append(out, sourceRoot{dir: dir})
+		}
 		for _, p := range m.Tool.Poetry.Packages {
-			out = append(out, p.From)
+			out = append(out, sourceRoot{dir: p.From})
 		}
 		return out
 	case "setup.cfg":
-		var out []string
+		var out []sourceRoot
 		for _, m := range whereRe.FindAllStringSubmatch(text, -1) {
 			for _, s := range strings.Split(m[1], ",") {
-				out = append(out, strings.TrimSpace(s))
+				out = append(out, sourceRoot{dir: strings.TrimSpace(s)})
 			}
 		}
 		return out
 	case "setup.py":
-		var out []string
+		var out []sourceRoot
 		for _, m := range whereInlineRe.FindAllStringSubmatch(text, -1) {
-			out = append(out, m[1])
+			out = append(out, sourceRoot{dir: m[1]})
 		}
 		return out
 	}
@@ -138,7 +165,7 @@ type moduleCandidate struct {
 }
 
 // modules maps module names to their files, and each file to its deepest source root.
-func modules(files map[string][]string, roots []string) (map[string][]moduleCandidate, map[string]string) {
+func modules(files map[string][]string, roots []sourceRoot) (map[string][]moduleCandidate, map[string]string) {
 	mods, fileRoots := map[string][]moduleCandidate{}, map[string]string{}
 	paths := make([]string, 0, len(files))
 	for p := range files {
@@ -150,20 +177,20 @@ func modules(files map[string][]string, roots []string) (map[string][]moduleCand
 	for _, p := range paths {
 		for _, root := range roots {
 			rel := p
-			if root != "" {
-				if !strings.HasPrefix(p, root+"/") {
+			if root.dir != "" {
+				if !strings.HasPrefix(p, root.dir+"/") {
 					continue
 				}
-				rel = strings.TrimPrefix(p, root+"/")
+				rel = strings.TrimPrefix(p, root.dir+"/")
 			}
 			if _, ok := fileRoots[p]; !ok {
-				fileRoots[p] = root
+				fileRoots[p] = root.dir
 			}
-			name := moduleName(rel)
+			name := join(root.prefix, moduleName(rel))
 			if name == "" {
 				continue
 			}
-			mods[name] = append(mods[name], moduleCandidate{path: p, root: root})
+			mods[name] = append(mods[name], moduleCandidate{path: p, root: root.dir})
 		}
 	}
 	return mods, fileRoots
