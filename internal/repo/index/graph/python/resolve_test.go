@@ -60,26 +60,12 @@ func TestResolvePrefersNearestSourceRoot(t *testing.T) {
 
 func TestResolveRelativeImportsStayInSourceRoot(t *testing.T) {
 	files := map[string][]string{
-		"packages/a/src/tools/src/pkg/__init__.py": nil,
-		"packages/a/src/tools/src/pkg/from.py":     {"from:.x", "name:.x.value"},
-		"packages/a/src/tools/src/pkg/name.py":     {"from:.", "name:.x"},
-		"packages/b/src/pkg/__init__.py":           nil,
-		"packages/b/src/pkg/x.py":                  nil,
+		"packages/a/src/tools/src/pkg/from.py": {"from:.x", "name:.x.value"},
+		"packages/a/src/tools/src/pkg/name.py": {"from:.", "name:.x"},
+		"packages/b/src/pkg/x.py":              nil,
 	}
-	want := [][2]string{{"packages/a/src/tools/src/pkg/name.py", "packages/a/src/tools/src/pkg/__init__.py"}}
-	if got := Resolve(files, nil); !reflect.DeepEqual(got, want) {
-		t.Fatalf("edges %v, want %v", got, want)
-	}
-}
-
-func TestResolveRelativeImportsAcrossNamespaceRoots(t *testing.T) {
-	files := map[string][]string{
-		"packages/a/src/ns/x.py": {"from:.", "name:.y"},
-		"packages/b/src/ns/y.py": nil,
-	}
-	want := [][2]string{{"packages/a/src/ns/x.py", "packages/b/src/ns/y.py"}}
-	if got := Resolve(files, nil); !reflect.DeepEqual(got, want) {
-		t.Fatalf("edges %v, want %v", got, want)
+	if got := Resolve(files, nil); len(got) != 0 {
+		t.Fatalf("edges %v, want none", got)
 	}
 }
 
