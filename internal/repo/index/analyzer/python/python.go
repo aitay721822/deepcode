@@ -26,13 +26,11 @@ func decl(x *syntax.Extractor, n *sitter.Node) []syntax.Symbol {
 	case "function_definition":
 		return x.Named(n, n, "function", nil)
 	case "class_definition":
-		name := x.Text(n.ChildByFieldName("name"))
 		body := x.Block(n.ChildByFieldName("body"))
 		for i := range body {
 			if body[i].Kind == "function" {
 				body[i].Kind = "method"
 			}
-			body[i].Container = name
 		}
 		return x.Named(n, n, "class", body)
 	case "decorated_definition":

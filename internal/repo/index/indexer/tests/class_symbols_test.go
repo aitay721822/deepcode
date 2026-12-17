@@ -23,7 +23,7 @@ import (
 	"deepcode/internal/repo/index/indexer/store"
 )
 
-func TestClassExpressionSymbolSearch(t *testing.T) {
+func TestClassSymbolSearch(t *testing.T) {
 	ctx := t.Context()
 	remote, data := t.TempDir(), t.TempDir()
 	for path, src := range map[string]string{
@@ -49,6 +49,20 @@ export const Renamed = class Internal {
   render() { return <div />; }
 };
 `,
+		"models.py": `class Order:
+    class Config:
+        def validate(self):
+            pass
+
+        class Rule:
+            def check(self):
+                pass
+
+class Invoice:
+    class Config:
+        def validate(self):
+            pass
+`,
 	} {
 		if err := os.WriteFile(filepath.Join(remote, path), []byte(src), 0644); err != nil {
 			t.Fatal(err)
@@ -64,7 +78,7 @@ export const Renamed = class Internal {
 		return strings.TrimSpace(string(out))
 	}
 	gitRun("init", "-q", "-b", "main")
-	gitRun("add", "resolver.js", "resolver.ts", "resolver.tsx")
+	gitRun("add", "resolver.js", "resolver.ts", "resolver.tsx", "models.py")
 	gitRun("commit", "-qm", "class symbol fixture")
 	sha := gitRun("rev-parse", "HEAD")
 	p := filepath.ToSlash(remote)
@@ -116,6 +130,9 @@ export const Renamed = class Internal {
 		{"Internal", nil},
 		{"Typed.resolve", []match{{"Typed.resolve", "method", "resolver.ts", 2, 4}}},
 		{"Widget.render", []match{{"Widget.render", "method", "resolver.tsx", 2, 2}}},
+		{"Order.Config.validate", []match{{"Order.Config.validate", "method", "models.py", 3, 4}}},
+		{"Order.Config.Rule", []match{{"Order.Config.Rule", "class", "models.py", 6, 8}, {"Order.Config.Rule.check", "method", "models.py", 7, 8}}},
+		{"Invoice.Config.validate", []match{{"Invoice.Config.validate", "method", "models.py", 12, 13}}},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			hits, err := r.Symbols(ctx, snap, tc.query, 50)
@@ -129,6 +146,7 @@ export const Renamed = class Internal {
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("Symbols(%q) = %+v, want %+v", tc.query, got, tc.want)
 			}
+			t.Logf("Symbols(%q) = %+v", tc.query, got)
 		})
 	}
 }
