@@ -29,7 +29,8 @@ func (s *Store) Symbols(ctx context.Context, snapshotID int64, q string, limit i
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT name, qualified_name, kind, path, start_line, end_line, signature FROM symbols
 		WHERE snapshot_id = ?1 AND kind <> 'section' AND (name LIKE ?2 ESCAPE '\' OR qualified_name LIKE ?2 ESCAPE '\')
-		ORDER BY name = ?3 COLLATE NOCASE DESC, name LIKE ?4 ESCAPE '\' DESC, length(name), name, path
+		ORDER BY (name = ?3 COLLATE NOCASE OR qualified_name = ?3 COLLATE NOCASE) DESC,
+			(name LIKE ?4 ESCAPE '\' OR qualified_name LIKE ?4 ESCAPE '\') DESC, length(name), name, path
 		LIMIT ?5`, snapshotID, "%"+esc+"%", q, esc+"%", limit)
 	if err != nil {
 		return nil, err
