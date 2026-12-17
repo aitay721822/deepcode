@@ -95,6 +95,56 @@ func TestSearchPageReachesImports(t *testing.T) {
 	}
 }
 
+func TestQualifiedSymbolSearch(t *testing.T) {
+	const exact = "Client.resolve"
+	const exactPath = "src/z-client.ts"
+	const limit = 50
+	for _, tc := range []struct {
+		name, query string
+		partials    int
+	}{
+		{"below the cap", "client.resolve", 2},
+		{"Files result cap", exact, limit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := []string{fmt.Sprintf("(1, '%s', 'resolve', '%s', 'method', 7, 9)", exactPath, exact)}
+			for i := range tc.partials {
+				values = append(values, fmt.Sprintf("(1, 'src/a%02d.ts', 'resolve', 'Plugin%02dClient.resolve', 'method', 7, 9)", i, i))
+			}
+			r := retriever(seeded(t, `INSERT INTO symbols
+				(snapshot_id, path, name, qualified_name, kind, start_line, end_line) VALUES `+strings.Join(values, ", ")))
+			hits, err := r.Symbols(t.Context(), 1, tc.query, limit)
+			if want := min(tc.partials+1, limit); err != nil || len(hits) != want {
+				t.Fatalf("got %d hits, err = %v; want %d hits", len(hits), err, want)
+			}
+			rank := slices.IndexFunc(hits, func(h SymbolHit) bool {
+				return h.QualifiedName == exact && h.Path == exactPath && h.StartLine == 7
+			}) + 1
+			t.Logf("first of %d: %s; exact match rank: %d (0 means missing)", len(hits), hits[0].QualifiedName, rank)
+			if rank != 1 {
+				t.Fatalf("want %s first, got %s", exact, hits[0].QualifiedName)
+			}
+		})
+	}
+}
+
+func TestQualifiedSymbolPrefix(t *testing.T) {
+	r := retriever(seeded(t, `INSERT INTO symbols
+		(snapshot_id, path, name, qualified_name, kind, start_line, end_line) VALUES
+		(1, 'a.ts', 'resolve', 'ClientX.resolve.Client_.resolve', 'method', 1, 1),
+		(1, 'b.ts', 'resolve', 'ClientX.resolve', 'method', 1, 1),
+		(1, 'z.ts', 'resolve', 'Client_.resolve', 'method', 1, 1)`))
+	hits, err := r.Symbols(t.Context(), 1, "Client_.res", 50)
+	var got []string
+	for _, h := range hits {
+		got = append(got, h.QualifiedName)
+	}
+	want := []string{"Client_.resolve", "ClientX.resolve.Client_.resolve"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %q, err = %v; want %q", got, err, want)
+	}
+}
+
 // inserts writes chunks ("path|symbol|start|end|content") and symbols ("path
 // name qualified kind start end") of snapshot 1.
 func inserts(chunks, syms []string) []string {
