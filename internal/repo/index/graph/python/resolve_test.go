@@ -35,15 +35,51 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestResolvePackageDirMappings(t *testing.T) {
+	files := map[string][]string{
+		"main.py":         {"module:backend", "from:backend.logging", "module:plain"},
+		"unqualified.py":  {"module:logging"},
+		"lib/__init__.py": nil,
+		"lib/logging.py":  nil,
+		"source/plain.py": nil,
+	}
+	configs := map[string]string{
+		"pyproject.toml": "[tool.setuptools]\npackage-dir = {backend = \"lib\", \"\" = \"source\"}\n",
+	}
+	want := [][2]string{
+		{"main.py", "lib/__init__.py"},
+		{"main.py", "lib/logging.py"},
+		{"main.py", "source/plain.py"},
+	}
+	if got := Resolve(files, configs); !reflect.DeepEqual(got, want) {
+		t.Fatalf("edges %v\nwant %v", got, want)
+	}
+}
+
+func TestResolveNamedPackageDirOverridesInferredSrc(t *testing.T) {
+	files := map[string][]string{
+		"qualified.py":   {"module:backend.logging"},
+		"unqualified.py": {"module:logging"},
+		"src/logging.py": nil,
+	}
+	configs := map[string]string{
+		"pyproject.toml": "[tool.setuptools]\npackage-dir = {backend = \"src\"}\n",
+	}
+	want := [][2]string{{"qualified.py", "src/logging.py"}}
+	if got := Resolve(files, configs); !reflect.DeepEqual(got, want) {
+		t.Fatalf("edges %v\nwant %v", got, want)
+	}
+}
+
 // TestWheres: pyproject.toml and setup.cfg name a source root.
 func TestWheres(t *testing.T) {
-	if got := wheres("pyproject.toml", "[tool.setuptools]\npackage-dir = {\"\" = \"lib\"}\n[tool.setuptools.packages.find]\nwhere = [\"src\"]\n"); !reflect.DeepEqual(got, []string{"lib", "src"}) {
+	if got := wheres("pyproject.toml", "[tool.setuptools]\npackage-dir = {\"\" = \"lib\"}\n[tool.setuptools.packages.find]\nwhere = [\"src\"]\n"); !reflect.DeepEqual(got, []sourceRoot{{dir: "lib"}, {dir: "src"}}) {
 		t.Errorf("pyproject wheres %q", got)
 	}
-	if got := wheres("setup.cfg", "[options.packages.find]\nwhere = src, lib\n"); !reflect.DeepEqual(got, []string{"src", "lib"}) {
+	if got := wheres("setup.cfg", "[options.packages.find]\nwhere = src, lib\n"); !reflect.DeepEqual(got, []sourceRoot{{dir: "src"}, {dir: "lib"}}) {
 		t.Errorf("setup.cfg wheres %q", got)
 	}
-	if got := wheres("setup.py", "find_packages(where=\"src\")"); !reflect.DeepEqual(got, []string{"src"}) {
+	if got := wheres("setup.py", "find_packages(where=\"src\")"); !reflect.DeepEqual(got, []sourceRoot{{dir: "src"}}) {
 		t.Errorf("setup.py wheres %q", got)
 	}
 }
