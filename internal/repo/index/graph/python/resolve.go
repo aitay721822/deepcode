@@ -52,20 +52,30 @@ type sourceRoot struct {
 // roots are the directories a module path may start at: the repository root,
 // each src/ tree, and those a Python package setting names.
 func roots(files map[string][]string, configs map[string]string) []sourceRoot {
-	set := map[sourceRoot]bool{{}: true}
+	set := map[sourceRoot]bool{}
 	named := map[string]bool{}
 	for p, text := range configs {
 		dir := path.Dir(p)
-		if dir == "." {
-			dir = ""
-		}
 		for _, where := range wheres(path.Base(p), text) {
-			where.dir = join(dir, where.dir)
+			if path.IsAbs(where.dir) {
+				continue
+			}
+			root := path.Join(dir, where.dir)
+			if root == ".." || strings.HasPrefix(root, "../") {
+				continue
+			}
+			if root == "." {
+				root = ""
+			}
+			where.dir = root
 			set[where] = true
 			if where.prefix != "" {
 				named[where.dir] = true
 			}
 		}
+	}
+	if !named[""] {
+		set[sourceRoot{}] = true
 	}
 	for p := range files {
 		parts := strings.Split(p, "/")
