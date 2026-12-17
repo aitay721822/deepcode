@@ -46,7 +46,7 @@ func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 }
 
 type sourceRoot struct {
-	dir, prefix, file string
+	dir, prefix string
 }
 
 // roots are the directories a module path may start at: the repository root,
@@ -110,8 +110,11 @@ func wheres(base, text string) []sourceRoot {
 			Tool struct {
 				Setuptools struct {
 					PackageDir map[string]string `toml:"package-dir"`
-					PyModules  []string          `toml:"py-modules"`
-					Packages   any
+					Packages   struct {
+						Find struct {
+							Where []string
+						} `toml:"find"`
+					} `toml:"packages"`
 				} `toml:"setuptools"`
 				Poetry struct {
 					Packages []struct{ From string }
@@ -122,22 +125,11 @@ func wheres(base, text string) []sourceRoot {
 			return nil
 		}
 		var out []sourceRoot
-		setuptools := m.Tool.Setuptools
-		for prefix, dir := range setuptools.PackageDir {
+		for prefix, dir := range m.Tool.Setuptools.PackageDir {
 			out = append(out, sourceRoot{dir: dir, prefix: prefix})
 		}
-		for _, name := range setuptools.PyModules {
-			if name != "" {
-				out = append(out, sourceRoot{dir: setuptools.PackageDir[""], file: strings.ReplaceAll(name, ".", "/") + ".py"})
-			}
-		}
-		packages, _ := setuptools.Packages.(map[string]any)
-		find, _ := packages["find"].(map[string]any)
-		where, _ := find["where"].([]any)
-		for _, value := range where {
-			if dir, ok := value.(string); ok {
-				out = append(out, sourceRoot{dir: dir})
-			}
+		for _, dir := range m.Tool.Setuptools.Packages.Find.Where {
+			out = append(out, sourceRoot{dir: dir})
 		}
 		for _, p := range m.Tool.Poetry.Packages {
 			out = append(out, sourceRoot{dir: p.From})
@@ -181,9 +173,6 @@ func modules(files map[string][]string, roots []sourceRoot) (map[string]string, 
 					continue
 				}
 				rel = strings.TrimPrefix(p, root.dir+"/")
-			}
-			if root.file != "" && rel != root.file {
-				continue
 			}
 			name := join(root.prefix, moduleName(rel))
 			if name == "" {
