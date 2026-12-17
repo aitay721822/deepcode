@@ -19,7 +19,8 @@ import (
 // pyproject.toml, setup.cfg or setup.py names), a package's __init__.py
 // included.
 func Resolve(files map[string][]string, configs map[string]string) [][2]string {
-	mods, fileMods, fileRoots := modules(files, roots(files, configs))
+	sourceRoots := roots(files, configs)
+	mods, fileRoots := modules(files, sourceRoots)
 	seen := map[[2]string]bool{}
 	var out [][2]string
 	for src, facts := range files {
@@ -27,7 +28,7 @@ func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 			continue
 		}
 		for _, f := range facts {
-			for _, dst := range targets(src, f, fileRoots[src], mods, fileMods) {
+			for _, dst := range targets(src, f, fileRoots[src], mods, files, sourceRoots) {
 				if dst == src || seen[[2]string{src, dst}] {
 					continue
 				}
@@ -136,10 +137,9 @@ type moduleCandidate struct {
 	path, root string
 }
 
-// modules maps module names to their files, and each file to its module names
-// and deepest source root.
-func modules(files map[string][]string, roots []string) (map[string][]moduleCandidate, map[string][]string, map[string]string) {
-	mods, fileMods, fileRoots := map[string][]moduleCandidate{}, map[string][]string{}, map[string]string{}
+// modules maps module names to their files, and each file to its deepest source root.
+func modules(files map[string][]string, roots []string) (map[string][]moduleCandidate, map[string]string) {
+	mods, fileRoots := map[string][]moduleCandidate{}, map[string]string{}
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		if strings.HasSuffix(p, ".py") {
@@ -164,12 +164,9 @@ func modules(files map[string][]string, roots []string) (map[string][]moduleCand
 				continue
 			}
 			mods[name] = append(mods[name], moduleCandidate{path: p, root: root})
-			if !contains(fileMods[p], name) {
-				fileMods[p] = append(fileMods[p], name)
-			}
 		}
 	}
-	return mods, fileMods, fileRoots
+	return mods, fileRoots
 }
 
 // moduleName is the module a path relative to a root names.
@@ -183,32 +180,20 @@ func moduleName(rel string) string {
 }
 
 // targets are the files a fact in file src names.
-func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods map[string][]string) []string {
+func targets(src, fact, root string, mods map[string][]moduleCandidate, files map[string][]string, roots []string) []string {
 	switch {
 	case strings.HasPrefix(fact, "module:"):
 		return at(mods[strings.TrimPrefix(fact, "module:")], root)
 	case strings.HasPrefix(fact, "from:"):
 		mod := strings.TrimPrefix(fact, "from:")
 		if strings.HasPrefix(mod, ".") {
-			var out []string
-			for _, cand := range relative(src, mod, fileMods) {
-				out = append(out, at(mods[cand], root)...)
-			}
-			return out
+			return relative(src, mod, files, roots, false)
 		}
 		return at(mods[mod], root)
 	case strings.HasPrefix(fact, "name:"):
 		mod := strings.TrimPrefix(fact, "name:")
 		if strings.HasPrefix(mod, ".") {
-			var out []string
-			for _, cand := range relative(src, mod, fileMods) {
-				if got := at(mods[cand], root); len(got) > 0 { // a submodule
-					out = append(out, got...)
-				} else {
-					out = append(out, at(mods[parent(cand)], root)...)
-				}
-			}
-			return out
+			return relative(src, mod, files, roots, true)
 		}
 		if got := at(mods[mod], root); len(got) > 0 { // a submodule
 			return got
@@ -236,32 +221,6 @@ func at(candidates []moduleCandidate, root string) []string {
 	return []string{best.path}
 }
 
-// relative resolves a dotted-relative module (".x", "..pkg", ".pkg.y")
-// against src's package to the module names it may mean. A file pkg/mod.py is
-// in pkg; pkg/__init__.py is pkg.
-func relative(src, mod string, fileMods map[string][]string) []string {
-	suffix := strings.TrimLeft(mod, ".")
-	dots := len(mod) - len(suffix)
-	var out []string
-	for _, own := range fileMods[src] {
-		pkg := own
-		if !strings.HasSuffix(src, "/__init__.py") && src != "__init__.py" {
-			pkg = parent(own)
-		}
-		for range dots - 1 {
-			pkg = parent(pkg)
-		}
-		cand := pkg
-		if suffix != "" {
-			cand = join(pkg, suffix)
-		}
-		if !contains(out, cand) {
-			out = append(out, cand)
-		}
-	}
-	return out
-}
-
 // parent is module without its last part.
 func parent(mod string) string {
 	if i := strings.LastIndex(mod, "."); i >= 0 {
@@ -279,14 +238,4 @@ func join(dir, rel string) string {
 		return dir
 	}
 	return dir + "." + rel
-}
-
-// contains reports whether list holds s.
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }

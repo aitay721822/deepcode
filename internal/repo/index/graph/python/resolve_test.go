@@ -59,6 +59,63 @@ func TestResolvePrefersNearestSourceRoot(t *testing.T) {
 	}
 }
 
+func TestResolveRelativeImports(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		files map[string][]string
+		want  [][2]string
+	}{
+		{
+			name: "missing sibling of regular package",
+			files: map[string][]string{
+				"packages/a/src/pkg/__init__.py": nil,
+				"packages/a/src/pkg/main.py":     {"from:.x", "name:.x.value"},
+				"packages/b/src/pkg/__init__.py": nil,
+				"packages/b/src/pkg/x.py":        nil,
+			},
+		},
+		{
+			name: "namespace portions span roots",
+			files: map[string][]string{
+				"packages/a/src/ns/x.py": {"from:.", "name:.y"},
+				"packages/b/src/ns/y.py": nil,
+			},
+			want: [][2]string{{"packages/a/src/ns/x.py", "packages/b/src/ns/y.py"}},
+		},
+		{
+			name: "namespace subpackage of regular package",
+			files: map[string][]string{
+				"packages/a/src/pkg/__init__.py": nil,
+				"packages/a/src/pkg/ns/main.py":  {"from:.", "name:.local", "name:.x"},
+				"packages/a/src/pkg/ns/local.py": nil,
+				"packages/b/src/pkg/ns/x.py":     nil,
+			},
+			want: [][2]string{{"packages/a/src/pkg/ns/main.py", "packages/a/src/pkg/ns/local.py"}},
+		},
+		{
+			name: "regular package is not a namespace portion",
+			files: map[string][]string{
+				"packages/a/src/ns/main.py":     {"from:.", "name:.x"},
+				"packages/b/src/ns/__init__.py": nil,
+				"packages/b/src/ns/x.py":        nil,
+			},
+		},
+		{
+			name: "too many relative levels",
+			files: map[string][]string{
+				"packages/a/src/pkg/main.py": {"from:.....x", "name:.....x.value"},
+				"packages/b/src/x.py":        nil,
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Resolve(tt.files, nil); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("edges %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestResolveConfiguredRoots(t *testing.T) {
 	for _, tt := range []struct {
 		name, config, text, root string
