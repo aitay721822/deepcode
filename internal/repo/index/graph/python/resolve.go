@@ -26,8 +26,9 @@ func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 		if !strings.HasSuffix(src, ".py") {
 			continue
 		}
+		_, regularPackage := files[path.Join(path.Dir(src), "__init__.py")]
 		for _, f := range facts {
-			for _, dst := range targets(src, f, fileRoots[src], mods, fileMods) {
+			for _, dst := range targets(src, f, fileRoots[src], regularPackage, mods, fileMods) {
 				if dst == src || seen[[2]string{src, dst}] {
 					continue
 				}
@@ -181,7 +182,7 @@ func moduleName(rel string) string {
 }
 
 // targets are the files a fact in file src names.
-func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods map[string][]rootedModule) []string {
+func targets(src, fact, root string, regularPackage bool, mods map[string][]moduleCandidate, fileMods map[string][]rootedModule) []string {
 	switch {
 	case strings.HasPrefix(fact, "module:"):
 		return at(mods[strings.TrimPrefix(fact, "module:")], root)
@@ -190,7 +191,7 @@ func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods
 		if strings.HasPrefix(mod, ".") {
 			var out []string
 			for _, cand := range relative(src, mod, fileMods) {
-				out = append(out, atRoot(mods[cand.name], cand.root)...)
+				out = append(out, atRelative(mods[cand.name], cand.root, regularPackage)...)
 			}
 			return out
 		}
@@ -200,10 +201,10 @@ func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods
 		if strings.HasPrefix(mod, ".") {
 			var out []string
 			for _, cand := range relative(src, mod, fileMods) {
-				if got := atRoot(mods[cand.name], cand.root); len(got) > 0 { // a submodule
+				if got := atRelative(mods[cand.name], cand.root, regularPackage); len(got) > 0 { // a submodule
 					out = append(out, got...)
 				} else {
-					out = append(out, atRoot(mods[parent(cand.name)], cand.root)...)
+					out = append(out, atRelative(mods[parent(cand.name)], cand.root, regularPackage)...)
 				}
 			}
 			return out
@@ -223,8 +224,8 @@ func at(candidates []moduleCandidate, root string) []string {
 	return nil
 }
 
-func atRoot(candidates []moduleCandidate, root string) []string {
-	if best := preferred(candidates, root); best.path != "" && best.root == root {
+func atRelative(candidates []moduleCandidate, root string, regularPackage bool) []string {
+	if best := preferred(candidates, root); best.path != "" && (!regularPackage || best.root == root) {
 		return []string{best.path}
 	}
 	return nil
