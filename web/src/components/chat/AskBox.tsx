@@ -6,6 +6,8 @@ import { Button } from '../ui/controls/button'
 import { Spinner } from '../ui/feedback/spinner'
 import { Textarea } from '../ui/form/textarea'
 
+const maxQuestionLength = 4000
+
 const modes: { value: AskMode; label: string; hint: string }[] = [
   { value: 'fast', label: 'Fast', hint: '以工具蒐集程式碼（最多 4 輪）後回答' },
   { value: 'deep', label: 'Deep', hint: '最多蒐集 8 輪，並先讀最相關的 Wiki 頁面：回答更完整，但較慢' },
@@ -36,11 +38,17 @@ export function AskBox({
 }) {
   const [text, setText] = useState('')
   const [mode, setMode] = useState(defaultMode)
+  const [tooLong, setTooLong] = useState(false)
   const hint = useId()
+  const error = useId()
   const group = useId()
   const submit = () => {
     const q = text.trim()
     if (!q || disabled || busy) return
+    if ([...q].length > maxQuestionLength) {
+      setTooLong(true)
+      return
+    }
     onAsk(q, mode)
     setText('')
   }
@@ -64,10 +72,14 @@ export function AskBox({
           rows={2}
           placeholder={placeholder}
           aria-label={placeholder}
-          aria-describedby={hint}
+          aria-describedby={tooLong ? `${hint} ${error}` : hint}
+          aria-invalid={tooLong || undefined}
           disabled={disabled}
           className="max-h-48 min-h-0 resize-none rounded-none border-0 bg-transparent px-4 pt-3.5 pb-1 focus-visible:ring-0 md:text-[15px]"
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            setTooLong(false)
+          }}
           onKeyDown={(e) => {
             // Enter sends; Shift+Enter breaks the line; IME composition (e.g. 注音) is left alone. Safari sends the Enter
             // that picks a candidate after the composition ends, so isComposing is false; its keyCode is still 229.
@@ -77,6 +89,11 @@ export function AskBox({
             }
           }}
         />
+        {tooLong && (
+          <p id={error} role="alert" className="px-4 py-1 text-sm text-destructive">
+            問題長度必須為 1 到 {maxQuestionLength} 個字元
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-1 pb-2.5">
           <span id={hint} className="sr-only">
             Enter 送出，Shift+Enter 換行
