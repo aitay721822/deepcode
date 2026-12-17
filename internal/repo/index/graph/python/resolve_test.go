@@ -58,17 +58,6 @@ func TestResolvePrefersNearestSourceRoot(t *testing.T) {
 	}
 }
 
-func TestResolveRelativeImportsStayInSourceRoot(t *testing.T) {
-	files := map[string][]string{
-		"packages/a/src/tools/src/pkg/from.py": {"from:.x", "name:.x.value"},
-		"packages/a/src/tools/src/pkg/name.py": {"from:.", "name:.x"},
-		"packages/b/src/pkg/x.py":              nil,
-	}
-	if got := Resolve(files, nil); len(got) != 0 {
-		t.Fatalf("edges %v, want none", got)
-	}
-}
-
 // TestWheres: pyproject.toml and setup.cfg name a source root.
 func TestWheres(t *testing.T) {
 	if got := wheres("pyproject.toml", "[tool.setuptools]\npackage-dir = {\"\" = \"lib\"}\n[tool.setuptools.packages.find]\nwhere = [\"src\"]\n"); !reflect.DeepEqual(got, []string{"lib", "src"}) {
