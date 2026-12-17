@@ -94,6 +94,30 @@ func TestResolveNormalizesNamedPackageDir(t *testing.T) {
 	}
 }
 
+func TestResolveDeclaredTopLevelModulesWithNamedRoot(t *testing.T) {
+	files := map[string][]string{
+		"__init__.py":    {"module:standalone"},
+		"logging.py":     nil,
+		"qualified.py":   {"module:backend.logging"},
+		"standalone.py":  nil,
+		"unqualified.py": {"module:logging"},
+	}
+	want := [][2]string{{"__init__.py", "standalone.py"}, {"qualified.py", "logging.py"}}
+	for _, tt := range []struct{ name, packages string }{
+		{"implicit packages", ""},
+		{"explicit packages", "packages = [\"backend\"]\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			configs := map[string]string{
+				"pyproject.toml": "[tool.setuptools]\npackage-dir = {backend = \".\"}\npy-modules = [\"standalone\"]\n" + tt.packages,
+			}
+			if got := Resolve(files, configs); !reflect.DeepEqual(got, want) {
+				t.Errorf("edges %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestResolveConfiguredRoots(t *testing.T) {
 	for _, tt := range []struct {
 		name, config, text, root string
