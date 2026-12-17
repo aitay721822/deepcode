@@ -59,11 +59,15 @@ func roots(files map[string][]string, configs map[string]string) []string {
 	}
 	for p, text := range configs {
 		dir := path.Dir(p)
-		if dir == "." {
-			dir = ""
-		}
 		for _, where := range wheres(path.Base(p), text) {
-			set[join(dir, where)] = true
+			if path.IsAbs(where) {
+				continue
+			}
+			root := path.Join(dir, where)
+			if root == "." || root == ".." || strings.HasPrefix(root, "../") {
+				continue
+			}
+			set[root] = true
 		}
 	}
 	out := make([]string, 0, len(set))
