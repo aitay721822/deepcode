@@ -19,7 +19,7 @@ import (
 // pyproject.toml, setup.cfg or setup.py names), a package's __init__.py
 // included.
 func Resolve(files map[string][]string, configs map[string]string) [][2]string {
-	mods, fileMods := modules(files, roots(files, configs))
+	mods, fileMods, fileRoots := modules(files, roots(files, configs))
 	seen := map[[2]string]bool{}
 	var out [][2]string
 	for src, facts := range files {
@@ -27,7 +27,7 @@ func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 			continue
 		}
 		for _, f := range facts {
-			for _, dst := range targets(src, f, mods, fileMods) {
+			for _, dst := range targets(src, f, fileRoots[src], mods, fileMods) {
 				if dst == src || seen[[2]string{src, dst}] {
 					continue
 				}
@@ -128,11 +128,14 @@ func wheres(base, text string) []string {
 	return nil
 }
 
-// modules maps each module name to its file, and each file to the modules it
-// is known by under the roots: root/pkg/mod.py is pkg.mod, root/pkg/__init__.py
-// is pkg.
-func modules(files map[string][]string, roots []string) (map[string]string, map[string][]string) {
-	mods, fileMods := map[string]string{}, map[string][]string{}
+type moduleCandidate struct {
+	path, root string
+}
+
+// modules maps module names to their files, and each file to its module names
+// and deepest source root.
+func modules(files map[string][]string, roots []string) (map[string][]moduleCandidate, map[string][]string, map[string]string) {
+	mods, fileMods, fileRoots := map[string][]moduleCandidate{}, map[string][]string{}, map[string]string{}
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		if strings.HasSuffix(p, ".py") {
@@ -149,19 +152,20 @@ func modules(files map[string][]string, roots []string) (map[string]string, map[
 				}
 				rel = strings.TrimPrefix(p, root+"/")
 			}
+			if _, ok := fileRoots[p]; !ok {
+				fileRoots[p] = root
+			}
 			name := moduleName(rel)
 			if name == "" {
 				continue
 			}
-			if cur, ok := mods[name]; !ok || strings.HasSuffix(p, "/__init__.py") && !strings.HasSuffix(cur, "/__init__.py") { // a package wins over a module of the same name
-				mods[name] = p
-			}
+			mods[name] = append(mods[name], moduleCandidate{path: p, root: root})
 			if !contains(fileMods[p], name) {
 				fileMods[p] = append(fileMods[p], name)
 			}
 		}
 	}
-	return mods, fileMods
+	return mods, fileMods, fileRoots
 }
 
 // moduleName is the module a path relative to a root names.
@@ -175,47 +179,57 @@ func moduleName(rel string) string {
 }
 
 // targets are the files a fact in file src names.
-func targets(src, fact string, mods map[string]string, fileMods map[string][]string) []string {
+func targets(src, fact, root string, mods map[string][]moduleCandidate, fileMods map[string][]string) []string {
 	switch {
 	case strings.HasPrefix(fact, "module:"):
-		return at(mods, strings.TrimPrefix(fact, "module:"))
+		return at(mods[strings.TrimPrefix(fact, "module:")], root)
 	case strings.HasPrefix(fact, "from:"):
 		mod := strings.TrimPrefix(fact, "from:")
 		if strings.HasPrefix(mod, ".") {
 			var out []string
 			for _, cand := range relative(src, mod, fileMods) {
-				out = append(out, at(mods, cand)...)
+				out = append(out, at(mods[cand], root)...)
 			}
 			return out
 		}
-		return at(mods, mod)
+		return at(mods[mod], root)
 	case strings.HasPrefix(fact, "name:"):
 		mod := strings.TrimPrefix(fact, "name:")
 		if strings.HasPrefix(mod, ".") {
 			var out []string
 			for _, cand := range relative(src, mod, fileMods) {
-				if got := at(mods, cand); len(got) > 0 { // a submodule
+				if got := at(mods[cand], root); len(got) > 0 { // a submodule
 					out = append(out, got...)
 				} else {
-					out = append(out, at(mods, parent(cand))...)
+					out = append(out, at(mods[parent(cand)], root)...)
 				}
 			}
 			return out
 		}
-		if got := at(mods, mod); len(got) > 0 { // a submodule
+		if got := at(mods[mod], root); len(got) > 0 { // a submodule
 			return got
 		}
-		return at(mods, parent(mod)) // else the module holding the name
+		return at(mods[parent(mod)], root) // else the module holding the name
 	}
 	return nil
 }
 
-// at is the file a module names.
-func at(mods map[string]string, mod string) []string {
-	if p, ok := mods[mod]; ok {
-		return []string{p}
+// at prefers the importer's root, then a package over a module, then path order.
+func at(candidates []moduleCandidate, root string) []string {
+	if len(candidates) == 0 {
+		return nil
 	}
-	return nil
+	best := candidates[0]
+	for _, cand := range candidates[1:] {
+		if (cand.root == root) != (best.root == root) {
+			if cand.root == root {
+				best = cand
+			}
+		} else if strings.HasSuffix(cand.path, "/__init__.py") && !strings.HasSuffix(best.path, "/__init__.py") {
+			best = cand
+		}
+	}
+	return []string{best.path}
 }
 
 // relative resolves a dotted-relative module (".x", "..pkg", ".pkg.y")

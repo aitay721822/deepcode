@@ -35,6 +35,29 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestResolvePrefersNearestSourceRoot(t *testing.T) {
+	files := map[string][]string{
+		"main.py":                              {"module:app.util", "module:app.model"},
+		"packages/a/src/app/util.py":           nil,
+		"packages/a/src/app/model.py":          nil,
+		"packages/b/src/app/main.py":           {"from:app.util", "name:app.model.Model"},
+		"packages/b/src/app/util.py":           nil,
+		"packages/b/src/app/model/__init__.py": nil,
+		"packages/b/src/tools/src/app/main.py": {"from:.", "name:.util"},
+		"packages/b/src/tools/src/app/util.py": nil,
+	}
+	want := [][2]string{
+		{"main.py", "packages/a/src/app/util.py"},
+		{"main.py", "packages/b/src/app/model/__init__.py"},
+		{"packages/b/src/app/main.py", "packages/b/src/app/model/__init__.py"},
+		{"packages/b/src/app/main.py", "packages/b/src/app/util.py"},
+		{"packages/b/src/tools/src/app/main.py", "packages/b/src/tools/src/app/util.py"},
+	}
+	if got := Resolve(files, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("edges %v\nwant %v", got, want)
+	}
+}
+
 // TestWheres: pyproject.toml and setup.cfg name a source root.
 func TestWheres(t *testing.T) {
 	if got := wheres("pyproject.toml", "[tool.setuptools]\npackage-dir = {\"\" = \"lib\"}\n[tool.setuptools.packages.find]\nwhere = [\"src\"]\n"); !reflect.DeepEqual(got, []string{"lib", "src"}) {
