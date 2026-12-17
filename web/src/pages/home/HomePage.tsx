@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowRightIcon, PlusIcon, SearchIcon } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { importRepo, listServers } from '../../api/repo/repos'
 import { Button } from '../../components/ui/controls/button'
 import { Card } from '../../components/ui/display/card'
@@ -34,6 +34,14 @@ export function HomePage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const activeVisit = useRef(false)
+
+  useLayoutEffect(() => {
+    activeVisit.current = true
+    return () => {
+      activeVisit.current = false
+    }
+  }, [])
 
   const soleGitLabId = servers?.length === 1 && servers[0].kind === 'gitlab' ? servers[0].id : undefined
   const defaultTarget = importer ? parseTarget(query, !!serverId) : null
@@ -51,8 +59,9 @@ export function HomePage() {
     setError('')
     try {
       const repo = await importRepo(target, serverId || (target.includes('://') ? undefined : soleGitLabId))
-      navigate({ to: '/repos/$id', params: { id: repo.id } })
+      if (activeVisit.current) navigate({ to: '/repos/$id', params: { id: repo.id } })
     } catch (e) {
+      if (!activeVisit.current) return
       setError((e as Error).message)
       setBusy(false)
     }
