@@ -1,6 +1,7 @@
 package python
 
 import (
+	"path"
 	"reflect"
 	"testing"
 )
@@ -32,6 +33,42 @@ func TestResolve(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("edges %v\nwant %v", got, want)
+	}
+}
+
+func TestResolveConfiguredRoots(t *testing.T) {
+	for _, tt := range []struct {
+		name, config, text, root string
+	}{
+		{"subpackage", "packages/api/pyproject.toml", "[tool.setuptools.packages.find]\nwhere = [\"lib\"]\n", "packages/api/lib"},
+		{"relative", "pyproject.toml", "[tool.setuptools.packages.find]\nwhere = [\"./lib\"]\n", "lib"},
+		{"config directory", "packages/api/pyproject.toml", "[tool.setuptools.packages.find]\nwhere = [\".\"]\n", "packages/api"},
+		{"setup.cfg", "packages/api/setup.cfg", "[options.packages.find]\nwhere = lib\n", "packages/api/lib"},
+		{"setup.py", "packages/api/setup.py", "find_packages(where=\"lib\")", "packages/api/lib"},
+		{"parent within repo", "packages/api/setup.cfg", "[options.packages.find]\nwhere = ../shared\n", "packages/shared"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			main := path.Join(tt.root, "app/main.py")
+			util := path.Join(tt.root, "app/util.py")
+			files := map[string][]string{
+				main: {"from:app.util", "name:app.util.helper"},
+				util: nil,
+			}
+			configs := map[string]string{tt.config: tt.text}
+			want := [][2]string{{main, util}}
+			if got := Resolve(files, configs); !reflect.DeepEqual(got, want) {
+				t.Errorf("edges %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestRootsIgnorePathsOutsideRepo(t *testing.T) {
+	configs := map[string]string{
+		"pkg/pyproject.toml": "[tool.setuptools.packages.find]\nwhere = [\"../..\", \"../../lib\", \"/lib\", \"..\"]\n",
+	}
+	if got, want := roots(nil, configs), []string{""}; !reflect.DeepEqual(got, want) {
+		t.Errorf("roots %q, want %q", got, want)
 	}
 }
 
