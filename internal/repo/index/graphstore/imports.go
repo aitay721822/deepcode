@@ -23,30 +23,62 @@ func grammars(langs []string) (string, []any) {
 	return "f.language IN (" + storage.Placeholders(len(langs)) + ")", args
 }
 
-// Stale returns the ready snapshots that have files in langs but no edges.
-func (s *Store) Stale(ctx context.Context, langs []string) ([]int64, error) {
+// Snapshot identifies a snapshot and the repository that owns it.
+type Snapshot struct{ ID, RepoID int64 }
+
+// staleWhere is the SQL condition that snapshot s is ready and needs its
+// import or call graph linked, with its arguments.
+func staleWhere(langs []string) (string, []any) {
 	cond, args := grammars(langs)
 	cond2 := strings.Replace(cond, "f.language", "f2.language", 1)
-	rows, err := s.DB.QueryContext(ctx, `SELECT s.id FROM snapshots s WHERE s.status = 'ready'
-		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`)
+	where := `s.status = 'ready'
+		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND ` + cond + `)
 		AND (NOT EXISTS (SELECT 1 FROM file_edges e WHERE e.snapshot_id = s.id)
 			OR (EXISTS (SELECT 1 FROM source_files f2 JOIN file_contents c2 ON c2.hash = f2.content_hash
-				WHERE f2.snapshot_id = s.id AND `+cond2+` AND c2.imports IS NOT NULL AND c2.calls IS NULL)
-				AND NOT EXISTS (SELECT 1 FROM call_edges e2 WHERE e2.snapshot_id = s.id))) ORDER BY s.id`,
-		append(append([]any{}, args...), args...)...)
+				WHERE f2.snapshot_id = s.id AND ` + cond2 + ` AND c2.imports IS NOT NULL AND c2.calls IS NULL)
+				AND NOT EXISTS (SELECT 1 FROM call_edges e2 WHERE e2.snapshot_id = s.id)))`
+	return where, append(append([]any{}, args...), args...)
+}
+
+// Stale returns the ready snapshots that have files in langs but no edges.
+func (s *Store) Stale(ctx context.Context, langs []string) ([]int64, error) {
+	snaps, err := s.StaleSnapshots(ctx, langs)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(snaps))
+	for i, snap := range snaps {
+		ids[i] = snap.ID
+	}
+	return ids, nil
+}
+
+// StaleSnapshots returns the ready snapshots that need linking, with their
+// repository ids, oldest first.
+func (s *Store) StaleSnapshots(ctx context.Context, langs []string) ([]Snapshot, error) {
+	where, args := staleWhere(langs)
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.id, s.repository_id FROM snapshots s WHERE `+where+` ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []int64
+	var snaps []Snapshot
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var snap Snapshot
+		if err := rows.Scan(&snap.ID, &snap.RepoID); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		snaps = append(snaps, snap)
 	}
-	return ids, rows.Err()
+	return snaps, rows.Err()
+}
+
+// IsStale reports whether snapshot snap is still ready and needs linking.
+func (s *Store) IsStale(ctx context.Context, snap int64, langs []string) (bool, error) {
+	where, args := staleWhere(langs)
+	var ok bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots s WHERE s.id = ? AND `+where+`)`, append([]any{snap}, args...)...).Scan(&ok)
+	return ok, err
 }
 
 // Unread passes read the hash, a language and the content of up to limit of
