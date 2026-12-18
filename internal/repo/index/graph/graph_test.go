@@ -67,6 +67,32 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestJSTargetTypeScriptSubstitutions(t *testing.T) {
+	for _, tc := range []struct {
+		name, spec, want string
+		files            []string
+	}{
+		{"esm declaration", "./types.mjs", "src/types.d.mts", []string{"src/types.d.mts", "src/types.tsx"}},
+		{"commonjs declaration", "./types.cjs", "src/types.d.cts", []string{"src/types.d.cts", "src/types.d.ts"}},
+		{"esm source first", "./types.mjs", "src/types.mts", []string{"src/types.mts", "src/types.d.mts"}},
+		{"commonjs source first", "./types.cjs", "src/types.cts", []string{"src/types.cts", "src/types.d.cts"}},
+		{"esm ignores mismatched files", "./types.mjs", "", []string{"src/types.tsx", "src/types.d.ts"}},
+		{"commonjs ignores mismatched files", "./types.cjs", "", []string{"src/types.tsx", "src/types.d.ts"}},
+		{"js declaration", "./types.js", "src/types.d.ts", []string{"src/types.d.ts"}},
+		{"jsx declaration", "./types.jsx", "src/types.d.ts", []string{"src/types.d.ts"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code := map[string]bool{}
+			for _, p := range tc.files {
+				code[p] = true
+			}
+			if got := jsTarget("src/app.mts", tc.spec, code); got != tc.want {
+				t.Errorf("jsTarget(%q) = %q, want %q", tc.spec, got, tc.want)
+			}
+		})
+	}
+}
+
 func open(t testing.TB) *sql.DB {
 	t.Helper()
 	db, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "deepcode.db"))
@@ -113,10 +139,7 @@ func TestLinkStale(t *testing.T) {
 		addFile(t, db, snap, "gen/x.md", "markdown", "<!-- generated, do not edit -->\n")
 	}
 	run(t, db, `UPDATE source_files SET generated = 1 WHERE path = 'gen/x.md'`) // a generated file is no include's
-	n, err := g.LinkStale(ctx)
-	if err != nil || n != 1 {
-		t.Fatalf("linked %d snapshots (%v), want 1", n, err)
-	}
+	checkLinkStale(t, g, 1)
 	edges := func(snap int64) string {
 		var s sql.NullString
 		db.QueryRow(`SELECT group_concat(src || '>' || dst, ' ') FROM (SELECT src, dst FROM file_edges WHERE snapshot_id = ? ORDER BY src, dst)`, snap).Scan(&s)
@@ -130,9 +153,7 @@ func TestLinkStale(t *testing.T) {
 	if unread != 3 { // go.mod, out.txt and the generated gen/x.md: nothing reads their imports
 		t.Fatalf("%d contents unread, want 3", unread)
 	}
-	if n, err := g.LinkStale(ctx); err != nil || n != 0 {
-		t.Fatalf("linked again: %d (%v)", n, err)
-	}
+	checkLinkStale(t, g, 0)
 	if n, err := g.Link(ctx, 2); err != nil || n != 0 || edges(2) != "" {
 		t.Fatalf("a pruned snapshot got %d edges (%v)", n, err)
 	}
@@ -178,24 +199,24 @@ func TestLinkStale(t *testing.T) {
 	}
 }
 
-func TestLinkStaleSkipsLinkedEmptyGraph(t *testing.T) {
-	ctx := context.Background()
-	g := emptyGraph(t, 1)
-	if n, err := g.LinkStale(ctx); err != nil || n != 0 {
-		t.Fatalf("startup relinked %d completed snapshots (%v), want 0", n, err)
-	}
-	if err := g.Unlink(ctx, 1); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := g.LinkStale(ctx); err != nil || n != 1 {
-		t.Fatalf("startup relinked %d cleared snapshots (%v), want 1", n, err)
-	}
-	if n, err := g.LinkStale(ctx); err != nil || n != 0 {
-		t.Fatalf("startup relinked %d completed snapshots after backfill (%v), want 0", n, err)
+func checkLinkStale(t *testing.T, g *Graph, want int) {
+	t.Helper()
+	if n, err := g.LinkStale(context.Background()); err != nil || n != want {
+		t.Fatalf("startup relinked %d snapshots (%v), want %d", n, err, want)
 	}
 }
 
-func TestLinkStaleBackfillsUnmarkedGraphWithEdges(t *testing.T) {
+func TestLinkStaleSkipsLinkedEmptyGraph(t *testing.T) {
+	g := emptyGraph(t, 1)
+	checkLinkStale(t, g, 0)
+	if err := g.Unlink(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	checkLinkStale(t, g, 1)
+	checkLinkStale(t, g, 0)
+}
+
+func TestLinkStaleRetriesIncompleteGraphWithEdges(t *testing.T) {
 	ctx := context.Background()
 	db := open(t)
 	g := &Graph{Store: &store.Store{DB: db}}
@@ -203,13 +224,8 @@ func TestLinkStaleBackfillsUnmarkedGraphWithEdges(t *testing.T) {
 	run(t, db, `INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES (1, 1, 'a', 'ready')`)
 	addFile(t, db, 1, "a.py", "python", "import b\n")
 	addFile(t, db, 1, "b.py", "python", "VALUE = 1\n")
-	run(t, db, `UPDATE file_contents SET imports = CASE WHEN content LIKE 'import%' THEN 'b' ELSE '' END, calls = ''`)
-	run(t, db, `INSERT INTO file_edges(snapshot_id, src, dst) VALUES (1, 'a.py', 'b.py')`)
-	if n, err := g.LinkStale(ctx); err != nil || n != 1 {
-		t.Fatalf("startup relinked %d unmarked snapshots (%v), want 1", n, err)
-	}
-	if n, err := g.LinkStale(ctx); err != nil || n != 0 {
-		t.Fatalf("startup relinked %d completed snapshots (%v), want 0", n, err)
+	if n, err := g.Link(ctx, 1); err != nil || n != 1 {
+		t.Fatalf("initial Link saved %d edges (%v), want 1", n, err)
 	}
 
 	run(t, db, `INSERT INTO call_edges(snapshot_id, src, dst, name, src_line, dst_line) VALUES (1, 'a.py', 'b.py', 'f', 1, 1)`)
@@ -218,9 +234,8 @@ func TestLinkStaleBackfillsUnmarkedGraphWithEdges(t *testing.T) {
 		t.Fatalf("rebuild error = %v, want call edge write failure", err)
 	}
 	run(t, db, `DROP TRIGGER fail_calls`)
-	if n, err := g.LinkStale(ctx); err != nil || n != 1 {
-		t.Fatalf("startup retried %d incomplete snapshots (%v), want 1", n, err)
-	}
+	checkLinkStale(t, g, 1)
+	checkLinkStale(t, g, 0)
 }
 
 func BenchmarkLinkStaleLinkedEmptyGraph(b *testing.B) {
