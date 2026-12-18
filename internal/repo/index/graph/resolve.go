@@ -148,9 +148,8 @@ func goPackage(spec string, modules map[string]string) (string, bool) {
 }
 
 // jsTarget is the file a relative specifier of src names, or "": the path
-// itself, then with an extension, then a directory's index file. A .js
-// specifier also names the .ts file it compiles from, as TypeScript reads
-// one. A query (Vite's ?raw) is not part of the path.
+// itself, then with TypeScript substitutions or an extension, then a
+// directory's index file. A query (Vite's ?raw) is not part of the path.
 func jsTarget(src, spec string, code map[string]bool) string {
 	if spec != "." && spec != ".." && !strings.HasPrefix(spec, "./") && !strings.HasPrefix(spec, "../") {
 		return ""
@@ -158,11 +157,17 @@ func jsTarget(src, spec string, code map[string]bool) string {
 	spec, _, _ = strings.Cut(spec, "?")
 	base := path.Join(dir(src), spec) // above the root it starts with "..", which no file does
 	cands := []string{base}
-	switch ext := path.Ext(base); ext {
-	case ".js", ".jsx", ".mjs", ".cjs":
-		stem := strings.TrimSuffix(base, ext)
-		ts := map[string]string{".js": ".ts", ".jsx": ".tsx", ".mjs": ".mts", ".cjs": ".cts"}[ext]
-		cands = append(cands, stem+ts, stem+".tsx", stem+".d.ts")
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	switch ext {
+	case ".js":
+		cands = append(cands, stem+".ts", stem+".tsx", stem+".d.ts")
+	case ".jsx":
+		cands = append(cands, stem+".tsx", stem+".d.ts")
+	case ".mjs":
+		cands = append(cands, stem+".mts", stem+".d.mts")
+	case ".cjs":
+		cands = append(cands, stem+".cts", stem+".d.cts")
 	}
 	for _, e := range jsExts {
 		cands = append(cands, base+e)
