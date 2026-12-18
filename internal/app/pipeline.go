@@ -126,9 +126,9 @@ func (p pipeline) linkStaleSnapshots(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	run := func(unlock func(), id int64) (bool, error) {
+	run := func(unlock func(), s graph.StaleSnapshot) (bool, error) {
 		defer unlock()
-		return p.linkSnapshot(ctx, id)
+		return p.linkSnapshot(ctx, s)
 	}
 	linked := 0
 	var deferred []graph.StaleSnapshot
@@ -141,7 +141,7 @@ func (p pipeline) linkStaleSnapshots(ctx context.Context) (int, error) {
 			deferred = append(deferred, s)
 			continue
 		}
-		did, err := run(unlock, s.ID)
+		did, err := run(unlock, s)
 		if err != nil {
 			return linked, err
 		}
@@ -154,7 +154,7 @@ func (p pipeline) linkStaleSnapshots(ctx context.Context) (int, error) {
 		if err != nil {
 			return linked, err
 		}
-		did, err := run(unlock, s.ID)
+		did, err := run(unlock, s)
 		if err != nil {
 			return linked, err
 		}
@@ -165,10 +165,10 @@ func (p pipeline) linkStaleSnapshots(ctx context.Context) (int, error) {
 	return linked, nil
 }
 
-func (p pipeline) linkSnapshot(ctx context.Context, snap int64) (bool, error) {
+func (p pipeline) linkSnapshot(ctx context.Context, snap graph.StaleSnapshot) (bool, error) {
 	link := func() (bool, error) { return p.indexer.Graph.LinkIfStale(ctx, snap) }
 	if p.onLink != nil {
-		return p.onLink(ctx, snap, link)
+		return p.onLink(ctx, snap.ID, link)
 	}
 	return link()
 }

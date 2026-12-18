@@ -70,15 +70,15 @@ func (g *Graph) Stale(ctx context.Context) ([]StaleSnapshot, error) {
 	return g.Store.StaleSnapshots(ctx, analyzer.Grammars())
 }
 
-// LinkIfStale links snap if it is still ready and stale, reporting whether it
-// ran. Callers that serialize linking against concurrent indexing use it to
-// skip snapshots a job already rebuilt or pruned.
-func (g *Graph) LinkIfStale(ctx context.Context, snap int64) (bool, error) {
+// LinkIfStale links snap if it is still ready and missing the edges it needed,
+// reporting whether it ran. Callers that serialize linking against concurrent
+// indexing use it to skip snapshots a job already rebuilt or pruned.
+func (g *Graph) LinkIfStale(ctx context.Context, snap StaleSnapshot) (bool, error) {
 	stale, err := g.Store.IsStale(ctx, snap, analyzer.Grammars())
 	if err != nil || !stale {
 		return false, err
 	}
-	_, err = g.Link(ctx, snap)
+	_, err = g.Link(ctx, snap.ID)
 	return err == nil, err
 }
 
