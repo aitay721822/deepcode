@@ -67,6 +67,32 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestJSTargetTypeScriptSubstitutions(t *testing.T) {
+	for _, tc := range []struct {
+		name, spec, want string
+		files            []string
+	}{
+		{"esm declaration", "./types.mjs", "src/types.d.mts", []string{"src/types.d.mts", "src/types.tsx"}},
+		{"commonjs declaration", "./types.cjs", "src/types.d.cts", []string{"src/types.d.cts", "src/types.d.ts"}},
+		{"esm source first", "./types.mjs", "src/types.mts", []string{"src/types.mts", "src/types.d.mts"}},
+		{"commonjs source first", "./types.cjs", "src/types.cts", []string{"src/types.cts", "src/types.d.cts"}},
+		{"esm ignores mismatched files", "./types.mjs", "", []string{"src/types.tsx", "src/types.d.ts"}},
+		{"commonjs ignores mismatched files", "./types.cjs", "", []string{"src/types.tsx", "src/types.d.ts"}},
+		{"js declaration", "./types.js", "src/types.d.ts", []string{"src/types.d.ts"}},
+		{"jsx declaration", "./types.jsx", "src/types.d.ts", []string{"src/types.d.ts"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code := map[string]bool{}
+			for _, p := range tc.files {
+				code[p] = true
+			}
+			if got := jsTarget("src/app.mts", tc.spec, code); got != tc.want {
+				t.Errorf("jsTarget(%q) = %q, want %q", tc.spec, got, tc.want)
+			}
+		})
+	}
+}
+
 func open(t *testing.T) *sql.DB {
 	t.Helper()
 	db, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "deepcode.db"))
