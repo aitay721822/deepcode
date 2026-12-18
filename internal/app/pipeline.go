@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"deepcode/internal/knowledge/wiki"
@@ -13,6 +14,7 @@ import (
 	"deepcode/internal/platform/jobs"
 	"deepcode/internal/repo/catalog"
 	"deepcode/internal/repo/git"
+	"deepcode/internal/repo/index/graph"
 	"deepcode/internal/repo/index/indexer"
 )
 
@@ -30,24 +32,39 @@ type pipeline struct {
 	wiki      *wiki.Generator // nil when no chat model is configured
 	catalog   *catalog.Catalog
 	syncEvery time.Duration // 0: no polling
+	locks     *repoLocks    // serializes startup graph linking with repository jobs
+	onLink    func(ctx context.Context, snap int64, link func() (bool, error)) (bool, error)
 }
 
 // handlers runs each job kind, the model's tokens counted for the job's
 // repository.
 func (p pipeline) handlers() map[string]jobs.Handler {
 	return map[string]jobs.Handler{
-		jobs.KindIndex: func(ctx context.Context, job jobs.Job, progress jobs.Progress) error {
+		jobs.KindIndex: p.withRepoLock(func(ctx context.Context, job jobs.Job, progress jobs.Progress) error {
 			return retried(p.indexer.Run(usage.WithRepository(ctx, job.RepoID), job.RepoID, job.CommitSHA, progress))
-		},
-		jobs.KindReindex: func(ctx context.Context, job jobs.Job, progress jobs.Progress) error {
+		}),
+		jobs.KindReindex: p.withRepoLock(func(ctx context.Context, job jobs.Job, progress jobs.Progress) error {
 			return retried(p.indexer.Rebuild(usage.WithRepository(ctx, job.RepoID), job.RepoID, job.CommitSHA, progress))
-		},
+		}),
 		jobs.KindWiki: func(ctx context.Context, job jobs.Job, progress jobs.Progress) error {
 			if p.wiki == nil {
 				return jobs.Permanent(errors.New("no chat model is configured: set DEEPCODE_CHAT_MODEL"))
 			}
-			return retried(p.wiki.Run(usage.WithRepository(ctx, job.RepoID), job.RepoID, job.CommitSHA, progress))
+			return p.withRepoLock(func(ctx context.Context, job jobs.Job, progress jobs.Progress) error {
+				return retried(p.wiki.Run(usage.WithRepository(ctx, job.RepoID), job.RepoID, job.CommitSHA, progress))
+			})(ctx, job, progress)
 		},
+	}
+}
+
+func (p pipeline) withRepoLock(h jobs.Handler) jobs.Handler {
+	return func(ctx context.Context, job jobs.Job, progress jobs.Progress) error {
+		unlock, err := p.locks.lock(ctx, job.RepoID)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		return h(ctx, job, progress)
 	}
 }
 
@@ -95,12 +112,125 @@ func (p pipeline) fillTerms(ctx context.Context) {
 // planning and its diagram go without them, and a stop leaves the rest to
 // the next start.
 func (p pipeline) linkStale(ctx context.Context) {
-	n, err := p.indexer.Graph.LinkStale(ctx)
+	n, err := p.linkStaleSnapshots(ctx)
 	if n > 0 {
 		log.Printf("indexer: linked the files of %d snapshots by their imports", n)
 	}
 	if err != nil && ctx.Err() == nil {
 		log.Printf("indexer: linking the files of earlier snapshots stopped (the next start goes on): %v", err)
+	}
+}
+
+func (p pipeline) linkStaleSnapshots(ctx context.Context) (int, error) {
+	snaps, err := p.indexer.Graph.Stale(ctx)
+	if err != nil {
+		return 0, err
+	}
+	run := func(unlock func(), s graph.StaleSnapshot) (bool, error) {
+		defer unlock()
+		return p.linkSnapshot(ctx, s)
+	}
+	linked := 0
+	var deferred []graph.StaleSnapshot
+	for _, s := range snaps {
+		if err := ctx.Err(); err != nil {
+			return linked, err
+		}
+		unlock, ok := p.locks.tryLock(s.RepoID)
+		if !ok {
+			deferred = append(deferred, s)
+			continue
+		}
+		did, err := run(unlock, s)
+		if err != nil {
+			return linked, err
+		}
+		if did {
+			linked++
+		}
+	}
+	for _, s := range deferred {
+		unlock, err := p.locks.lock(ctx, s.RepoID)
+		if err != nil {
+			return linked, err
+		}
+		did, err := run(unlock, s)
+		if err != nil {
+			return linked, err
+		}
+		if did {
+			linked++
+		}
+	}
+	return linked, nil
+}
+
+func (p pipeline) linkSnapshot(ctx context.Context, snap graph.StaleSnapshot) (bool, error) {
+	link := func() (bool, error) { return p.indexer.Graph.LinkIfStale(ctx, snap) }
+	if p.onLink != nil {
+		return p.onLink(ctx, snap.ID, link)
+	}
+	return link()
+}
+
+// repoLocks serializes startup graph linking with queued jobs for the same
+// repository so backfill cannot read pre-reindex files and write stale edges
+// over a rebuilt graph.
+type repoLocks struct {
+	mu   sync.Mutex
+	busy map[int64]chan struct{}
+}
+
+func newRepoLocks() *repoLocks {
+	return &repoLocks{busy: map[int64]chan struct{}{}}
+}
+
+func (l *repoLocks) tryLock(repoID int64) (func(), bool) {
+	if l == nil {
+		return func() {}, true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, taken := l.busy[repoID]; taken {
+		return nil, false
+	}
+	done := make(chan struct{})
+	l.busy[repoID] = done
+	return func() {
+		l.mu.Lock()
+		delete(l.busy, repoID)
+		close(done)
+		l.mu.Unlock()
+	}, true
+}
+
+func (l *repoLocks) lock(ctx context.Context, repoID int64) (func(), error) {
+	if l == nil {
+		return func() {}, nil
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		l.mu.Lock()
+		wait, taken := l.busy[repoID]
+		if !taken {
+			done := make(chan struct{})
+			l.busy[repoID] = done
+			l.mu.Unlock()
+			return func() {
+				l.mu.Lock()
+				delete(l.busy, repoID)
+				close(done)
+				l.mu.Unlock()
+			}, nil
+		}
+		l.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 }
 

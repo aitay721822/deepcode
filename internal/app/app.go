@@ -121,7 +121,7 @@ func New(ctx context.Context, cfg Config, db *sql.DB, ui http.Handler, loopback 
 	sessions := session.New(&sessionstore.Store{DB: db}, accounts, roles, cfg.SessionTTL)
 	apiTokens := &token.Service{Store: &tokenstore.Store{DB: db}, Roles: roles}
 
-	p := pipeline{queue: queue, catalog: cat, syncEvery: cfg.SyncEvery, indexer: &indexer.Indexer{
+	p := pipeline{queue: queue, catalog: cat, syncEvery: cfg.SyncEvery, locks: newRepoLocks(), indexer: &indexer.Indexer{
 		Store: &indexstore.Store{DB: db}, Graph: graphs,
 		Git: gitc, Servers: servers, Embed: embedP, Vectors: vectors, Events: bus,
 		SCIPImages: scipimport.Images{Go: cfg.SCIPGoImage, TypeScript: cfg.SCIPTypeScriptImage, Python: cfg.SCIPPythonImage, Rust: cfg.SCIPRustImage, Java: cfg.SCIPJavaImage, CSharp: cfg.SCIPCSharpImage},
