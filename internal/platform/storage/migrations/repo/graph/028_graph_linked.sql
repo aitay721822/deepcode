@@ -1,0 +1,1 @@
+ALTER TABLE snapshots ADD COLUMN graph_linked INTEGER NOT NULL DEFAULT 0;

@@ -61,11 +61,9 @@ func (g *Graph) Link(ctx context.Context, snap int64) (int, error) {
 	return n, g.linkCalls(ctx, snap, files)
 }
 
-// LinkStale links the ready snapshots that have files with a grammar but no
-// edges: those published before this version, or by an older one run since.
-// One whose files import none of each other is linked again at every start,
-// which costs a read of its imports; Markdown alone does not count, as most
-// repositories' guides include nothing. It returns how many it linked.
+// LinkStale links ready snapshots with grammar-backed files whose graphs
+// have not been marked complete, including snapshots from older versions.
+// It returns how many it linked.
 func (g *Graph) LinkStale(ctx context.Context) (int, error) {
 	ids, err := g.Store.Stale(ctx, analyzer.Grammars())
 	if err != nil {
@@ -164,7 +162,7 @@ func (g *Graph) linkCalls(ctx context.Context, snap int64, files []file) error {
 			}
 		}
 	}
-	return g.Store.ReplaceCalls(ctx, snap, calls)
+	return g.Store.Finish(ctx, snap, calls)
 }
 
 // load reads the snapshot's files whose imports Parse reads, generated ones
@@ -193,8 +191,6 @@ func (g *Graph) load(ctx context.Context, snap int64) ([]file, map[string]string
 // transaction holds the write lock for long (a Go monorepo has millions),
 // and stops once the snapshot is pruned or gone: prune would not come back
 // for the rows. It returns how many it stored.
-// ponytail: a crash between batches leaves part of the edges, which LinkStale
-// takes for a linked snapshot; the repository's next index replaces them.
 func (g *Graph) save(ctx context.Context, snap int64, edges []edge) (int, error) {
 	// A served snapshot that has edges, read again after an analyzer upgrade,
 	// swaps them in one transaction, so its readers never see half a graph.
@@ -217,11 +213,8 @@ func (g *Graph) save(ctx context.Context, snap int64, edges []edge) (int, error)
 	return len(edges), nil
 }
 
-// Unlink deletes the snapshot's edges, storeBatch at a time so no statement
-// holds the write lock for long.
+// Unlink clears graph completion and deletes the snapshot's edges, storeBatch
+// at a time so no statement holds the write lock for long.
 func (g *Graph) Unlink(ctx context.Context, snap int64) error {
-	if err := g.Store.UnlinkCalls(ctx, snap, storeBatch); err != nil {
-		return err
-	}
 	return g.Store.Unlink(ctx, snap, storeBatch)
 }
