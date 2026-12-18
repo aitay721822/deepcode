@@ -93,7 +93,7 @@ func TestJSTargetTypeScriptSubstitutions(t *testing.T) {
 	}
 }
 
-func open(t *testing.T) *sql.DB {
+func open(t testing.TB) *sql.DB {
 	t.Helper()
 	db, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "deepcode.db"))
 	if err != nil {
@@ -103,7 +103,7 @@ func open(t *testing.T) *sql.DB {
 	return db
 }
 
-func run(t *testing.T, db *sql.DB, q string, args ...any) {
+func run(t testing.TB, db *sql.DB, q string, args ...any) {
 	t.Helper()
 	if _, err := db.Exec(q, args...); err != nil {
 		t.Fatalf("%s: %v", q, err)
@@ -139,10 +139,7 @@ func TestLinkStale(t *testing.T) {
 		addFile(t, db, snap, "gen/x.md", "markdown", "<!-- generated, do not edit -->\n")
 	}
 	run(t, db, `UPDATE source_files SET generated = 1 WHERE path = 'gen/x.md'`) // a generated file is no include's
-	n, err := g.LinkStale(ctx)
-	if err != nil || n != 1 {
-		t.Fatalf("linked %d snapshots (%v), want 1", n, err)
-	}
+	checkLinkStale(t, g, 1)
 	edges := func(snap int64) string {
 		var s sql.NullString
 		db.QueryRow(`SELECT group_concat(src || '>' || dst, ' ') FROM (SELECT src, dst FROM file_edges WHERE snapshot_id = ? ORDER BY src, dst)`, snap).Scan(&s)
@@ -156,9 +153,7 @@ func TestLinkStale(t *testing.T) {
 	if unread != 3 { // go.mod, out.txt and the generated gen/x.md: nothing reads their imports
 		t.Fatalf("%d contents unread, want 3", unread)
 	}
-	if n, err := g.LinkStale(ctx); err != nil || n != 0 {
-		t.Fatalf("linked again: %d (%v)", n, err)
-	}
+	checkLinkStale(t, g, 0)
 	if n, err := g.Link(ctx, 2); err != nil || n != 0 || edges(2) != "" {
 		t.Fatalf("a pruned snapshot got %d edges (%v)", n, err)
 	}
@@ -202,6 +197,71 @@ func TestLinkStale(t *testing.T) {
 	if got, _ := g.Dependencies(ctx, 1, []string{"x.go", "y.go"}, 10); !reflect.DeepEqual(got, []string{"b.go", "a.go"}) {
 		t.Errorf("what both import comes first: %v", got)
 	}
+}
+
+func checkLinkStale(t *testing.T, g *Graph, want int) {
+	t.Helper()
+	if n, err := g.LinkStale(context.Background()); err != nil || n != want {
+		t.Fatalf("startup relinked %d snapshots (%v), want %d", n, err, want)
+	}
+}
+
+func TestLinkStaleSkipsLinkedEmptyGraph(t *testing.T) {
+	g := emptyGraph(t, 1)
+	checkLinkStale(t, g, 0)
+	if err := g.Unlink(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	checkLinkStale(t, g, 1)
+	checkLinkStale(t, g, 0)
+}
+
+func TestLinkStaleRetriesIncompleteGraphWithEdges(t *testing.T) {
+	ctx := context.Background()
+	db := open(t)
+	g := &Graph{Store: &store.Store{DB: db}}
+	run(t, db, `INSERT INTO repositories(id, url, owner, name) VALUES (1, 'https://example.com/o/r', 'o', 'r')`)
+	run(t, db, `INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES (1, 1, 'a', 'ready')`)
+	addFile(t, db, 1, "a.py", "python", "import b\n")
+	addFile(t, db, 1, "b.py", "python", "VALUE = 1\n")
+	if n, err := g.Link(ctx, 1); err != nil || n != 1 {
+		t.Fatalf("initial Link saved %d edges (%v), want 1", n, err)
+	}
+
+	run(t, db, `INSERT INTO call_edges(snapshot_id, src, dst, name, src_line, dst_line) VALUES (1, 'a.py', 'b.py', 'f', 1, 1)`)
+	run(t, db, `CREATE TRIGGER fail_calls BEFORE DELETE ON call_edges BEGIN SELECT RAISE(ABORT, 'call edge write failed'); END`)
+	if _, err := g.Link(ctx, 1); err == nil || !strings.Contains(err.Error(), "call edge write failed") {
+		t.Fatalf("rebuild error = %v, want call edge write failure", err)
+	}
+	run(t, db, `DROP TRIGGER fail_calls`)
+	checkLinkStale(t, g, 1)
+	checkLinkStale(t, g, 0)
+}
+
+func BenchmarkLinkStaleLinkedEmptyGraph(b *testing.B) {
+	g := emptyGraph(b, 10000)
+	ctx := context.Background()
+	for b.Loop() {
+		if _, err := g.LinkStale(ctx); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func emptyGraph(t testing.TB, files int) *Graph {
+	t.Helper()
+	db := open(t)
+	run(t, db, `INSERT INTO repositories(id, url, owner, name) VALUES (1, 'https://example.com/o/r', 'o', 'r')`)
+	run(t, db, `INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES (1, 1, 'a', 'ready')`)
+	run(t, db, `WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i < ?)
+		INSERT INTO file_contents(hash, content) SELECT 'fixture-' || i, 'VALUE = ' || i FROM seq`, files)
+	run(t, db, `INSERT INTO source_files(snapshot_id, path, language, content_hash, size, line_count)
+		SELECT 1, hash || '.py', 'python', hash, length(content), 1 FROM file_contents`)
+	g := &Graph{Store: &store.Store{DB: db}}
+	if n, err := g.Link(context.Background(), 1); err != nil || n != 0 {
+		t.Fatalf("initial Link saved %d edges (%v), want 0", n, err)
+	}
+	return g
 }
 
 // TestImpact: the importers of a changed file, changed ones too (gen.go),

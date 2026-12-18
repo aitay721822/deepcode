@@ -5,7 +5,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	"deepcode/internal/platform/storage"
 )
@@ -23,17 +22,11 @@ func grammars(langs []string) (string, []any) {
 	return "f.language IN (" + storage.Placeholders(len(langs)) + ")", args
 }
 
-// Stale returns the ready snapshots that have files in langs but no edges.
+// Stale returns the ready snapshots with files in langs that have not finished linking.
 func (s *Store) Stale(ctx context.Context, langs []string) ([]int64, error) {
 	cond, args := grammars(langs)
-	cond2 := strings.Replace(cond, "f.language", "f2.language", 1)
-	rows, err := s.DB.QueryContext(ctx, `SELECT s.id FROM snapshots s WHERE s.status = 'ready'
-		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`)
-		AND (NOT EXISTS (SELECT 1 FROM file_edges e WHERE e.snapshot_id = s.id)
-			OR (EXISTS (SELECT 1 FROM source_files f2 JOIN file_contents c2 ON c2.hash = f2.content_hash
-				WHERE f2.snapshot_id = s.id AND `+cond2+` AND c2.imports IS NOT NULL AND c2.calls IS NULL)
-				AND NOT EXISTS (SELECT 1 FROM call_edges e2 WHERE e2.snapshot_id = s.id))) ORDER BY s.id`,
-		append(append([]any{}, args...), args...)...)
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.id FROM snapshots s WHERE s.status = 'ready' AND NOT s.graph_linked
+		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`) ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
