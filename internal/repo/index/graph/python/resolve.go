@@ -20,7 +20,7 @@ import (
 // included.
 func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 	sourceRoots := roots(files, configs)
-	mods := modules(files, sourceRoots)
+	mods, fileRoots := modules(files, sourceRoots)
 	var plainRoots []string
 	for _, root := range sourceRoots {
 		if root.prefix == "" {
@@ -34,7 +34,7 @@ func Resolve(files map[string][]string, configs map[string]string) [][2]string {
 			continue
 		}
 		for _, f := range facts {
-			for _, dst := range targets(src, f, mods, files, plainRoots) {
+			for _, dst := range targets(src, f, fileRoots[src], mods, files, plainRoots) {
 				if dst == src || seen[[2]string{src, dst}] {
 					continue
 				}
@@ -160,9 +160,13 @@ func wheres(base, text string) []sourceRoot {
 	return nil
 }
 
-// modules maps each module name under the roots to its file.
-func modules(files map[string][]string, roots []sourceRoot) map[string]string {
-	mods := map[string]string{}
+type moduleCandidate struct {
+	path, root string
+}
+
+// modules maps module names to their files, and each file to its deepest source root.
+func modules(files map[string][]string, roots []sourceRoot) (map[string][]moduleCandidate, map[string]string) {
+	mods, fileRoots := map[string][]moduleCandidate{}, map[string]string{}
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		if strings.HasSuffix(p, ".py") {
@@ -179,16 +183,17 @@ func modules(files map[string][]string, roots []sourceRoot) map[string]string {
 				}
 				rel = strings.TrimPrefix(p, root.dir+"/")
 			}
+			if _, ok := fileRoots[p]; !ok {
+				fileRoots[p] = root.dir
+			}
 			name := join(root.prefix, moduleName(rel))
 			if name == "" {
 				continue
 			}
-			if cur, ok := mods[name]; !ok || strings.HasSuffix(p, "/__init__.py") && !strings.HasSuffix(cur, "/__init__.py") { // a package wins over a module of the same name
-				mods[name] = p
-			}
+			mods[name] = append(mods[name], moduleCandidate{path: p, root: root.dir})
 		}
 	}
-	return mods
+	return mods, fileRoots
 }
 
 // moduleName is the module a path relative to a root names.
@@ -202,35 +207,45 @@ func moduleName(rel string) string {
 }
 
 // targets are the files a fact in file src names.
-func targets(src, fact string, mods map[string]string, files map[string][]string, roots []string) []string {
+func targets(src, fact, root string, mods map[string][]moduleCandidate, files map[string][]string, roots []string) []string {
 	switch {
 	case strings.HasPrefix(fact, "module:"):
-		return at(mods, strings.TrimPrefix(fact, "module:"))
+		return at(mods[strings.TrimPrefix(fact, "module:")], root)
 	case strings.HasPrefix(fact, "from:"):
 		mod := strings.TrimPrefix(fact, "from:")
 		if strings.HasPrefix(mod, ".") {
 			return relative(src, mod, files, roots, false)
 		}
-		return at(mods, mod)
+		return at(mods[mod], root)
 	case strings.HasPrefix(fact, "name:"):
 		mod := strings.TrimPrefix(fact, "name:")
 		if strings.HasPrefix(mod, ".") {
 			return relative(src, mod, files, roots, true)
 		}
-		if got := at(mods, mod); len(got) > 0 { // a submodule
+		if got := at(mods[mod], root); len(got) > 0 { // a submodule
 			return got
 		}
-		return at(mods, parent(mod)) // else the module holding the name
+		return at(mods[parent(mod)], root) // else the module holding the name
 	}
 	return nil
 }
 
-// at is the file a module names.
-func at(mods map[string]string, mod string) []string {
-	if p, ok := mods[mod]; ok {
-		return []string{p}
+// at prefers the importer's root, then a package over a module, then path order.
+func at(candidates []moduleCandidate, root string) []string {
+	if len(candidates) == 0 {
+		return nil
 	}
-	return nil
+	best := candidates[0]
+	for _, cand := range candidates[1:] {
+		if (cand.root == root) != (best.root == root) {
+			if cand.root == root {
+				best = cand
+			}
+		} else if strings.HasSuffix(cand.path, "/__init__.py") && !strings.HasSuffix(best.path, "/__init__.py") {
+			best = cand
+		}
+	}
+	return []string{best.path}
 }
 
 // parent is module without its last part.
