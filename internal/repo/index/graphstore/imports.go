@@ -22,24 +22,54 @@ func grammars(langs []string) (string, []any) {
 	return "f.language IN (" + storage.Placeholders(len(langs)) + ")", args
 }
 
+// Snapshot identifies a stale snapshot and its repository.
+type Snapshot struct {
+	ID, RepoID int64
+}
+
 // Stale returns the ready snapshots with files in langs that have not finished linking.
 func (s *Store) Stale(ctx context.Context, langs []string) ([]int64, error) {
+	snaps, err := s.StaleSnapshots(ctx, langs)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(snaps))
+	for i, snap := range snaps {
+		ids[i] = snap.ID
+	}
+	return ids, nil
+}
+
+// StaleSnapshots returns the ready snapshots that need linking, with their
+// repository ids, oldest first.
+func (s *Store) StaleSnapshots(ctx context.Context, langs []string) ([]Snapshot, error) {
 	cond, args := grammars(langs)
-	rows, err := s.DB.QueryContext(ctx, `SELECT s.id FROM snapshots s WHERE s.status = 'ready' AND NOT s.graph_linked
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.id, s.repository_id FROM snapshots s WHERE s.status = 'ready' AND NOT s.graph_linked
 		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`) ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []int64
+	var snaps []Snapshot
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var snap Snapshot
+		if err := rows.Scan(&snap.ID, &snap.RepoID); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		snaps = append(snaps, snap)
 	}
-	return ids, rows.Err()
+	return snaps, rows.Err()
+}
+
+// IsStale reports whether a previously discovered snapshot still needs linking.
+func (s *Store) IsStale(ctx context.Context, snap Snapshot, langs []string) (bool, error) {
+	cond, args := grammars(langs)
+	var ok bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots s
+		WHERE s.id = ? AND s.status = 'ready' AND NOT s.graph_linked
+		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`))`,
+		append([]any{snap.ID}, args...)...).Scan(&ok)
+	return ok, err
 }
 
 // Unread passes read the hash, a language and the content of up to limit of

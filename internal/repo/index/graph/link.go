@@ -61,9 +61,29 @@ func (g *Graph) Link(ctx context.Context, snap int64) (int, error) {
 	return n, g.linkCalls(ctx, snap, files)
 }
 
+// StaleSnapshot identifies a ready snapshot that needs graph linking.
+type StaleSnapshot = store.Snapshot
+
+// Stale returns the ready snapshots that need linking, with their repository
+// ids, oldest first.
+func (g *Graph) Stale(ctx context.Context) ([]StaleSnapshot, error) {
+	return g.Store.StaleSnapshots(ctx, analyzer.Grammars())
+}
+
+// LinkIfStale links snap if it is still ready and its graph is incomplete,
+// reporting whether it ran. Callers that serialize linking against concurrent
+// indexing use it to skip snapshots a job already rebuilt or pruned.
+func (g *Graph) LinkIfStale(ctx context.Context, snap StaleSnapshot) (bool, error) {
+	stale, err := g.Store.IsStale(ctx, snap, analyzer.Grammars())
+	if err != nil || !stale {
+		return false, err
+	}
+	_, err = g.Link(ctx, snap.ID)
+	return err == nil, err
+}
+
 // LinkStale links ready snapshots with grammar-backed files whose graphs
-// have not been marked complete, including snapshots from older versions.
-// It returns how many it linked.
+// have not been marked complete. It returns how many it linked.
 func (g *Graph) LinkStale(ctx context.Context) (int, error) {
 	ids, err := g.Store.Stale(ctx, analyzer.Grammars())
 	if err != nil {
