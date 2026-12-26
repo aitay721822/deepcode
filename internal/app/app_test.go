@@ -228,3 +228,252 @@ func TestBadSettingCreatesNoAdmin(t *testing.T) {
 		t.Fatalf("%d users after the failed start (%v)", users, err)
 	}
 }
+
+// commitFiles creates a local git repository with one commit containing files,
+// rewrites https://github.com/acme/demo.git to it, and returns the commit SHA.
+func commitFiles(t *testing.T, files map[string]string) string {
+	t.Helper()
+	remote := t.TempDir()
+	runGit := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", remote}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q", "-b", "main")
+	for name, body := range files {
+		full := filepath.Join(remote, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit("add", ".")
+	runGit("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c")
+	sha := runGit("rev-parse", "HEAD")
+	url := filepath.ToSlash(remote)
+	if !strings.HasPrefix(url, "/") {
+		url = "/" + url
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url.file://"+url+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/acme/demo.git")
+	return sha
+}
+
+func seedSnapshotFile(t *testing.T, db *sql.DB, snap int64, path, lang, content string) {
+	t.Helper()
+	hash := path + ":" + content
+	if _, err := db.Exec(`INSERT OR IGNORE INTO file_contents(hash, content) VALUES (?, ?)`, hash, content); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO source_files(snapshot_id, path, language, content_hash, size, line_count) VALUES (?, ?, ?, ?, ?, 1)`,
+		snap, path, lang, hash, len(content)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func snapEdges(t *testing.T, db *sql.DB, snap int64) string {
+	t.Helper()
+	var s sql.NullString
+	if err := db.QueryRow(`SELECT group_concat(src || '>' || dst, ' ') FROM (SELECT src, dst FROM file_edges WHERE snapshot_id = ? ORDER BY src, dst)`, snap).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s.String
+}
+
+// TestRunLinkStaleDoesNotRaceReindex: startup graph linking and a concurrent
+// re-index of the same repository are serialized so startup backfill cannot
+// read pre-reindex files and write stale edges over the rebuilt graph.
+func TestRunLinkStaleDoesNotRaceReindex(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	db, err := storage.Open(ctx, filepath.Join(dir, "deepcode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	sha := commitFiles(t, map[string]string{
+		"go.mod":   "module example.com/m\n\ngo 1.22\n",
+		"main.go":  "package main\n\nimport \"example.com/m/pkg\"\n\nfunc main() { pkg.A() }\n",
+		"pkg/a.go": "package pkg\n\nfunc A() {}\n",
+	})
+	if _, err := db.Exec(`INSERT INTO repositories(id, url, owner, name, default_branch) VALUES (1, 'https://github.com/acme/demo', 'acme', 'demo', 'main');
+		INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES (1, 1, ?, 'ready')`, sha); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-reindex snapshot rows still hold a removed file that Rebuild drops.
+	seedSnapshotFile(t, db, 1, "go.mod", "go.mod", "module example.com/m\n\ngo 1.22\n")
+	seedSnapshotFile(t, db, 1, "main.go", "go", "package main\n\nimport \"example.com/m/legacy\"\n\nfunc main() { legacy.Old() }\n")
+	seedSnapshotFile(t, db, 1, "legacy/old.go", "go", "package legacy\n\nfunc Old() {}\n")
+
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
+	a, err := New(ctx, Config{
+		DataDir: dir, Workers: 2, JobTimeout: time.Minute,
+		MaxRepoMB: 1, MaxFiles: 100, MaxFileKB: 1024, MaxIndexMB: 10, GitProtocols: "file",
+	}, db, http.NotFoundHandler(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	linkStarted, releaseLink := make(chan struct{}), make(chan struct{})
+	a.pipeline.onLink = func(ctx context.Context, snap int64, link func() (bool, error)) (bool, error) {
+		close(linkStarted)
+		<-releaseLink
+		return link()
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	select {
+	case <-linkStarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("startup linkStale did not start")
+	}
+
+	// Queue a reindex while linkStale is in-flight for repo 1; it must wait
+	// until linkStale finishes rather than mutating the snapshot concurrently.
+	job, err := a.queue.EnqueueReindex(ctx, 1, sha, "")
+	if err != nil {
+		close(releaseLink)
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(300 * time.Millisecond); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if j, err := a.queue.Get(ctx, job.ID); err != nil {
+			close(releaseLink)
+			t.Fatal(err)
+		} else if j.Status == jobs.StatusSucceeded {
+			close(releaseLink)
+			t.Fatal("reindex completed concurrently while startup linkStale was still in-flight")
+		}
+	}
+	close(releaseLink)
+
+	for wait := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		j, err := a.queue.Get(ctx, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Status == jobs.StatusSucceeded {
+			break
+		}
+		if j.Status == jobs.StatusFailed {
+			t.Fatalf("reindex job failed: %s", j.Error)
+		}
+		if time.Now().After(wait) {
+			t.Fatalf("reindex job did not finish (status=%s)", j.Status)
+		}
+	}
+	if got := snapEdges(t, db, 1); got != "go.mod>main.go main.go>pkg/a.go" {
+		t.Fatalf("file_edges after reindex = %q, want %q", got, "go.mod>main.go main.go>pkg/a.go")
+	}
+	var legacy int
+	if err := db.QueryRow(`SELECT count(*) FROM source_files WHERE snapshot_id = 1 AND path = 'legacy/old.go'`).Scan(&legacy); err != nil || legacy != 0 {
+		t.Fatalf("removed file still in source_files: %d (%v)", legacy, err)
+	}
+}
+
+// TestRunLinkStaleDefersBusyRepoAndSkipsRebuilt: a busy repository does not
+// stall startup linking of other repositories, and once its job finishes and
+// rebuilds the graph, linkStale skips re-linking it.
+func TestRunLinkStaleDefersBusyRepoAndSkipsRebuilt(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, err := storage.Open(ctx, filepath.Join(dir, "deepcode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO repositories(id, url, owner, name) VALUES
+		(1, 'https://github.com/acme/one', 'acme', 'one'), (2, 'https://github.com/acme/two', 'acme', 'two');
+		INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES (1, 1, 'a', 'ready'), (2, 2, 'b', 'ready')`); err != nil {
+		t.Fatal(err)
+	}
+	seedSnapshotFile(t, db, 1, "go.mod", "go.mod", "module example.com/one\n\ngo 1.22\n")
+	seedSnapshotFile(t, db, 1, "main.go", "go", "package main\n\nimport \"example.com/one/old\"\n\nfunc main() { old.F() }\n")
+	seedSnapshotFile(t, db, 1, "old/old.go", "go", "package old\n\nfunc F() {}\n")
+	seedSnapshotFile(t, db, 2, "go.mod", "go.mod", "module example.com/two\n\ngo 1.22\n")
+	seedSnapshotFile(t, db, 2, "main.go", "go", "package main\n\nimport \"example.com/two/pkg\"\n\nfunc main() { pkg.A() }\n")
+	seedSnapshotFile(t, db, 2, "pkg/a.go", "go", "package pkg\n\nfunc A() {}\n")
+
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(os.Stderr)
+	a, err := New(ctx, Config{DataDir: dir}, db, http.NotFoundHandler(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlockRepo1, err := a.pipeline.locks.lock(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo2Linked := make(chan struct{})
+	a.pipeline.onLink = func(ctx context.Context, snap int64, link func() (bool, error)) (bool, error) {
+		did, err := link()
+		if snap == 2 {
+			close(repo2Linked)
+		}
+		return did, err
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() { n, err := a.pipeline.linkStaleSnapshots(ctx); done <- result{n, err} }()
+
+	select {
+	case <-repo2Linked:
+	case <-time.After(5 * time.Second):
+		unlockRepo1()
+		t.Fatal("repo 2 was blocked behind busy repo 1")
+	}
+	if _, err := db.Exec(`INSERT INTO file_edges(snapshot_id, src, dst) VALUES (1, 'main.go', 'pkg/new.go')`); err != nil {
+		unlockRepo1()
+		t.Fatal(err)
+	}
+	unlockRepo1()
+
+	if res := <-done; res.err != nil || res.n != 1 {
+		t.Fatalf("linkStaleSnapshots = (%d, %v), want (1, nil)", res.n, res.err)
+	}
+	if got := snapEdges(t, db, 1); got != "main.go>pkg/new.go" {
+		t.Fatalf("repo 1 edges clobbered: got %q, want %q", got, "main.go>pkg/new.go")
+	}
+	if got := snapEdges(t, db, 2); got != "main.go>pkg/a.go" {
+		t.Fatalf("repo 2 edges = %q, want %q", got, "main.go>pkg/a.go")
+	}
+}
+
+// TestRepoLocksCancel: waiting on a busy repository returns ctx.Err() as soon
+// as ctx is cancelled.
+func TestRepoLocksCancel(t *testing.T) {
+	locks := newRepoLocks()
+	unlock, ok := locks.tryLock(1)
+	if !ok {
+		t.Fatal("tryLock failed on free repo")
+	}
+	defer unlock()
+	if _, ok := locks.tryLock(1); ok {
+		t.Fatal("tryLock succeeded on busy repo")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { _, err := locks.lock(ctx, 1); errCh <- err }()
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != context.Canceled {
+			t.Fatalf("lock error = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("lock did not return after context cancellation")
+	}
+}

@@ -438,3 +438,45 @@ func TestDiagramFiles(t *testing.T) {
 		t.Errorf("diagram at one level %q %v", got, err)
 	}
 }
+
+// TestLinkIfStaleSharedCallRefs verifies that populating shared
+// file_contents.calls while linking one snapshot does not cause LinkIfStale to
+// skip a second snapshot that still lacks its own call_edges.
+func TestLinkIfStaleSharedCallRefs(t *testing.T) {
+	db := open(t)
+	ctx := context.Background()
+	g := &Graph{Store: &store.Store{DB: db}}
+	run(t, db, `INSERT INTO repositories(id, url, owner, name) VALUES (1, 'https://example.com/o/r', 'o', 'r')`)
+	run(t, db, `INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES (1, 1, 'a', 'ready'), (2, 1, 'b', 'ready')`)
+	for _, snap := range []int64{1, 2} {
+		addFile(t, db, snap, "go.mod", "go.mod", "module demo\n")
+		addFile(t, db, snap, "main.go", "go", "package main\nimport \"demo/pkg\"\nfunc main() { pkg.Callee() }\n")
+		addFile(t, db, snap, "pkg/callee.go", "go", "package pkg\nfunc Callee() {}\n")
+		run(t, db, `INSERT INTO symbols(snapshot_id, path, name, qualified_name, kind, start_line, end_line) VALUES
+			(?, 'pkg/callee.go', 'Callee', 'Callee', 'function', 2, 2)`, snap)
+		if _, err := g.Link(ctx, snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Simulate snapshots published before call-graph support: imports & file_edges exist, calls & call_edges do not.
+	run(t, db, `UPDATE file_contents SET calls = NULL`)
+	run(t, db, `DELETE FROM call_edges`)
+
+	snaps, err := g.Stale(ctx)
+	if err != nil || len(snaps) != 2 || !snaps[0].NeedsCalls || !snaps[1].NeedsCalls {
+		t.Fatalf("Stale = %+v, %v", snaps, err)
+	}
+	for _, s := range snaps {
+		did, err := g.LinkIfStale(ctx, s)
+		if err != nil || !did {
+			t.Fatalf("LinkIfStale(%+v) = %v, %v", s, did, err)
+		}
+		pairs, err := g.Store.CallPairs(ctx, s.ID)
+		if err != nil || !reflect.DeepEqual(pairs, []edge{{Src: "main.go", Dst: "pkg/callee.go"}}) {
+			t.Fatalf("snap %d call pairs = %+v, %v", s.ID, pairs, err)
+		}
+	}
+	if did, err := g.LinkIfStale(ctx, snaps[1]); err != nil || did {
+		t.Fatalf("re-linking linked snap = %v, %v", did, err)
+	}
+}
