@@ -44,9 +44,15 @@ func (s *Store) Swap(ctx context.Context, snap int64) (swap, ok bool, err error)
 	return swap, err == nil, err
 }
 
-// Unlink deletes the snapshot's edges, batch at a time so no statement holds
-// the write lock for long.
+// Unlink clears graph completion and deletes the snapshot's call and import
+// edges, batch at a time so no statement holds the write lock for long.
 func (s *Store) Unlink(ctx context.Context, snap int64, batch int) error {
+	if _, err := s.DB.ExecContext(ctx, `UPDATE snapshots SET graph_linked = 0 WHERE id = ? AND graph_linked`, snap); err != nil {
+		return err
+	}
+	if err := s.unlinkCalls(ctx, snap, batch); err != nil {
+		return err
+	}
 	for {
 		res, err := s.DB.ExecContext(ctx, `DELETE FROM file_edges WHERE snapshot_id = ?1 AND (src, dst) IN
 			(SELECT src, dst FROM file_edges WHERE snapshot_id = ?1 LIMIT ?2)`, snap, batch)
@@ -91,6 +97,9 @@ func (s *Store) Replace(ctx context.Context, snap int64, edges []Edge) (int, err
 	if err := tx.QueryRowContext(ctx, `SELECT status FROM snapshots WHERE id = ?`, snap).Scan(&status); errors.Is(err, sql.ErrNoRows) || status == "pruned" {
 		return 0, nil
 	} else if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE snapshots SET graph_linked = 0 WHERE id = ? AND graph_linked`, snap); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM file_edges WHERE snapshot_id = ?`, snap); err != nil {

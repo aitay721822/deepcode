@@ -5,7 +5,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	"deepcode/internal/platform/storage"
 )
@@ -23,14 +22,12 @@ func grammars(langs []string) (string, []any) {
 	return "f.language IN (" + storage.Placeholders(len(langs)) + ")", args
 }
 
-// Snapshot identifies a stale snapshot, its repository, and whether it still
-// needs its call graph populated.
+// Snapshot identifies a stale snapshot and its repository.
 type Snapshot struct {
 	ID, RepoID int64
-	NeedsCalls bool
 }
 
-// Stale returns the ready snapshots that have files in langs but no edges.
+// Stale returns the ready snapshots with files in langs that have not finished linking.
 func (s *Store) Stale(ctx context.Context, langs []string) ([]int64, error) {
 	snaps, err := s.StaleSnapshots(ctx, langs)
 	if err != nil {
@@ -47,14 +44,8 @@ func (s *Store) Stale(ctx context.Context, langs []string) ([]int64, error) {
 // repository ids, oldest first.
 func (s *Store) StaleSnapshots(ctx context.Context, langs []string) ([]Snapshot, error) {
 	cond, args := grammars(langs)
-	cond2 := strings.Replace(cond, "f.language", "f2.language", 1)
-	needsCalls := `(EXISTS (SELECT 1 FROM source_files f2 JOIN file_contents c2 ON c2.hash = f2.content_hash
-			WHERE f2.snapshot_id = s.id AND ` + cond2 + ` AND c2.imports IS NOT NULL AND c2.calls IS NULL)
-			AND NOT EXISTS (SELECT 1 FROM call_edges e2 WHERE e2.snapshot_id = s.id))`
-	rows, err := s.DB.QueryContext(ctx, `SELECT s.id, s.repository_id, `+needsCalls+` FROM snapshots s WHERE s.status = 'ready'
-		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`)
-		AND (NOT EXISTS (SELECT 1 FROM file_edges e WHERE e.snapshot_id = s.id) OR `+needsCalls+`) ORDER BY s.id`,
-		append(append(append([]any{}, args...), args...), args...)...)
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.id, s.repository_id FROM snapshots s WHERE s.status = 'ready' AND NOT s.graph_linked
+		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`) ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +53,7 @@ func (s *Store) StaleSnapshots(ctx context.Context, langs []string) ([]Snapshot,
 	var snaps []Snapshot
 	for rows.Next() {
 		var snap Snapshot
-		if err := rows.Scan(&snap.ID, &snap.RepoID, &snap.NeedsCalls); err != nil {
+		if err := rows.Scan(&snap.ID, &snap.RepoID); err != nil {
 			return nil, err
 		}
 		snaps = append(snaps, snap)
@@ -70,20 +61,14 @@ func (s *Store) StaleSnapshots(ctx context.Context, langs []string) ([]Snapshot,
 	return snaps, rows.Err()
 }
 
-// IsStale reports whether a previously discovered stale snapshot is still
-// ready and missing the edges it needed. NeedsCalls is kept from discovery so
-// another snapshot populating shared file_contents.calls cannot hide missing
-// per-snapshot call_edges.
+// IsStale reports whether a previously discovered snapshot still needs linking.
 func (s *Store) IsStale(ctx context.Context, snap Snapshot, langs []string) (bool, error) {
 	cond, args := grammars(langs)
-	missing := `NOT EXISTS (SELECT 1 FROM file_edges e WHERE e.snapshot_id = s.id)`
-	if snap.NeedsCalls {
-		missing += ` OR NOT EXISTS (SELECT 1 FROM call_edges e2 WHERE e2.snapshot_id = s.id)`
-	}
 	var ok bool
-	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots s WHERE s.id = ? AND s.status = 'ready'
-		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`)
-		AND (`+missing+`))`, append([]any{snap.ID}, args...)...).Scan(&ok)
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM snapshots s
+		WHERE s.id = ? AND s.status = 'ready' AND NOT s.graph_linked
+		AND EXISTS (SELECT 1 FROM source_files f WHERE f.snapshot_id = s.id AND `+cond+`))`,
+		append([]any{snap.ID}, args...)...).Scan(&ok)
 	return ok, err
 }
 

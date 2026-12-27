@@ -397,9 +397,7 @@ func TestRunLinkStaleDefersBusyRepoAndSkipsRebuilt(t *testing.T) {
 		INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES (1, 1, 'a', 'ready'), (2, 2, 'b', 'ready')`); err != nil {
 		t.Fatal(err)
 	}
-	seedSnapshotFile(t, db, 1, "go.mod", "go.mod", "module example.com/one\n\ngo 1.22\n")
-	seedSnapshotFile(t, db, 1, "main.go", "go", "package main\n\nimport \"example.com/one/old\"\n\nfunc main() { old.F() }\n")
-	seedSnapshotFile(t, db, 1, "old/old.go", "go", "package old\n\nfunc F() {}\n")
+	seedSnapshotFile(t, db, 1, "main.go", "go", "package main\n\nfunc main() {}\n")
 	seedSnapshotFile(t, db, 2, "go.mod", "go.mod", "module example.com/two\n\ngo 1.22\n")
 	seedSnapshotFile(t, db, 2, "main.go", "go", "package main\n\nimport \"example.com/two/pkg\"\n\nfunc main() { pkg.A() }\n")
 	seedSnapshotFile(t, db, 2, "pkg/a.go", "go", "package pkg\n\nfunc A() {}\n")
@@ -435,7 +433,7 @@ func TestRunLinkStaleDefersBusyRepoAndSkipsRebuilt(t *testing.T) {
 		unlockRepo1()
 		t.Fatal("repo 2 was blocked behind busy repo 1")
 	}
-	if _, err := db.Exec(`INSERT INTO file_edges(snapshot_id, src, dst) VALUES (1, 'main.go', 'pkg/new.go')`); err != nil {
+	if _, err := a.pipeline.indexer.Graph.Link(ctx, 1); err != nil {
 		unlockRepo1()
 		t.Fatal(err)
 	}
@@ -444,8 +442,8 @@ func TestRunLinkStaleDefersBusyRepoAndSkipsRebuilt(t *testing.T) {
 	if res := <-done; res.err != nil || res.n != 1 {
 		t.Fatalf("linkStaleSnapshots = (%d, %v), want (1, nil)", res.n, res.err)
 	}
-	if got := snapEdges(t, db, 1); got != "main.go>pkg/new.go" {
-		t.Fatalf("repo 1 edges clobbered: got %q, want %q", got, "main.go>pkg/new.go")
+	if got := snapEdges(t, db, 1); got != "" {
+		t.Fatalf("repo 1 file_edges = %q, want an empty graph", got)
 	}
 	if got := snapEdges(t, db, 2); got != "main.go>pkg/a.go" {
 		t.Fatalf("repo 2 edges = %q, want %q", got, "main.go>pkg/a.go")

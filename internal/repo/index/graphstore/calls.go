@@ -78,9 +78,9 @@ func (s *Store) Callables(ctx context.Context, snap int64) (map[string][]Call, e
 	return out, nil
 }
 
-// ReplaceCalls replaces the snapshot's call edges in one transaction, unless
-// the snapshot was pruned or deleted meanwhile.
-func (s *Store) ReplaceCalls(ctx context.Context, snap int64, calls []Call) error {
+// Finish replaces the call edges and marks the graph complete in one
+// transaction, unless the snapshot was pruned or deleted meanwhile.
+func (s *Store) Finish(ctx context.Context, snap int64, calls []Call) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -105,12 +105,15 @@ func (s *Store) ReplaceCalls(ctx context.Context, snap int64, calls []Call) erro
 			return err
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE snapshots SET graph_linked = 1 WHERE id = ?`, snap); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
-// UnlinkCalls deletes the snapshot's call edges, batch at a time so no
+// unlinkCalls deletes the snapshot's call edges, batch at a time so no
 // statement holds the write lock for long.
-func (s *Store) UnlinkCalls(ctx context.Context, snap int64, batch int) error {
+func (s *Store) unlinkCalls(ctx context.Context, snap int64, batch int) error {
 	for {
 		res, err := s.DB.ExecContext(ctx, `DELETE FROM call_edges WHERE snapshot_id = ?1 AND (src, dst, name, src_line) IN
 			(SELECT src, dst, name, src_line FROM call_edges WHERE snapshot_id = ?1 LIMIT ?2)`, snap, batch)

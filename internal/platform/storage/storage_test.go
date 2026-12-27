@@ -341,6 +341,54 @@ func TestPublicIDMigration(t *testing.T) {
 	}
 }
 
+func TestGraphLinkedMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "deepcode.db")
+	db, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`ALTER TABLE snapshots DROP COLUMN graph_linked`,
+		`DELETE FROM schema_migrations WHERE name = 'migrations/028_graph_linked.sql'`,
+		`INSERT INTO repositories(id, url, owner, name) VALUES (1, 'https://github.com/o/r', 'o', 'r')`,
+		`INSERT INTO snapshots(id, repository_id, commit_sha, status) VALUES
+			(1, 1, 'linked', 'ready'), (2, 1, 'no-import-edges', 'ready'),
+			(3, 1, 'missing-calls', 'ready'), (4, 1, 'has-call-edges', 'ready'),
+			(5, 1, 'markdown-calls-null', 'ready'), (6, 1, 'imports-null', 'ready'),
+			(7, 1, 'not-ready', 'indexing')`,
+		`INSERT INTO file_contents(hash, content, imports, calls) VALUES
+			('read', '', '', ''), ('imports-only', '', '', NULL), ('unread', '', NULL, NULL)`,
+		`INSERT INTO source_files(snapshot_id, path, language, content_hash, size, line_count) VALUES
+			(1, 'a.py', 'python', 'read', 0, 1), (2, 'a.py', 'python', 'read', 0, 1),
+			(3, 'a.py', 'python', 'imports-only', 0, 1), (4, 'a.py', 'python', 'imports-only', 0, 1),
+			(5, 'a.py', 'python', 'read', 0, 1), (5, 'guide.md', 'markdown', 'imports-only', 0, 1),
+			(6, 'a.py', 'python', 'unread', 0, 1), (7, 'a.py', 'python', 'read', 0, 1)`,
+		`INSERT INTO file_edges(snapshot_id, src, dst) SELECT id, 'a.py', 'b.py' FROM snapshots WHERE id <> 2`,
+		`INSERT INTO call_edges(snapshot_id, src, dst, name, src_line, dst_line) VALUES (4, 'a.py', 'b.py', 'f', 1, 1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			db.Close()
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+	if db, err = Open(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i, want := range []bool{true, false, false, true, true, true, false} {
+		var sha string
+		var linked bool
+		if err := db.QueryRow(`SELECT commit_sha, graph_linked FROM snapshots WHERE id = ?`, i+1).Scan(&sha, &linked); err != nil {
+			t.Fatal(err)
+		}
+		if linked != want {
+			t.Errorf("snapshot %s: graph_linked = %t, want %t", sha, linked, want)
+		}
+	}
+}
+
 // released are v1.0.0's migrations, each by its SHA-256's first 16 hex
 // digits. A database that ran one never runs it again, so a release may add
 // migrations but never change or drop one of these (README's compatibility

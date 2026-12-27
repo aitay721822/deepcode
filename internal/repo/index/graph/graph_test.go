@@ -93,7 +93,7 @@ func TestJSTargetTypeScriptSubstitutions(t *testing.T) {
 	}
 }
 
-func open(t *testing.T) *sql.DB {
+func open(t testing.TB) *sql.DB {
 	t.Helper()
 	db, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "deepcode.db"))
 	if err != nil {
@@ -103,7 +103,7 @@ func open(t *testing.T) *sql.DB {
 	return db
 }
 
-func run(t *testing.T, db *sql.DB, q string, args ...any) {
+func run(t testing.TB, db *sql.DB, q string, args ...any) {
 	t.Helper()
 	if _, err := db.Exec(q, args...); err != nil {
 		t.Fatalf("%s: %v", q, err)
@@ -139,10 +139,7 @@ func TestLinkStale(t *testing.T) {
 		addFile(t, db, snap, "gen/x.md", "markdown", "<!-- generated, do not edit -->\n")
 	}
 	run(t, db, `UPDATE source_files SET generated = 1 WHERE path = 'gen/x.md'`) // a generated file is no include's
-	n, err := g.LinkStale(ctx)
-	if err != nil || n != 1 {
-		t.Fatalf("linked %d snapshots (%v), want 1", n, err)
-	}
+	checkLinkStale(t, g, 1)
 	edges := func(snap int64) string {
 		var s sql.NullString
 		db.QueryRow(`SELECT group_concat(src || '>' || dst, ' ') FROM (SELECT src, dst FROM file_edges WHERE snapshot_id = ? ORDER BY src, dst)`, snap).Scan(&s)
@@ -156,9 +153,7 @@ func TestLinkStale(t *testing.T) {
 	if unread != 3 { // go.mod, out.txt and the generated gen/x.md: nothing reads their imports
 		t.Fatalf("%d contents unread, want 3", unread)
 	}
-	if n, err := g.LinkStale(ctx); err != nil || n != 0 {
-		t.Fatalf("linked again: %d (%v)", n, err)
-	}
+	checkLinkStale(t, g, 0)
 	if n, err := g.Link(ctx, 2); err != nil || n != 0 || edges(2) != "" {
 		t.Fatalf("a pruned snapshot got %d edges (%v)", n, err)
 	}
@@ -201,6 +196,13 @@ func TestLinkStale(t *testing.T) {
 	run(t, db, `INSERT INTO file_edges(snapshot_id, src, dst) VALUES (1, 'x.go', 'b.go'), (1, 'y.go', 'b.go'), (1, 'x.go', 'a.go')`)
 	if got, _ := g.Dependencies(ctx, 1, []string{"x.go", "y.go"}, 10); !reflect.DeepEqual(got, []string{"b.go", "a.go"}) {
 		t.Errorf("what both import comes first: %v", got)
+	}
+}
+
+func checkLinkStale(t *testing.T, g *Graph, want int) {
+	t.Helper()
+	if n, err := g.LinkStale(context.Background()); err != nil || n != want {
+		t.Fatalf("startup relinked %d snapshots (%v), want %d", n, err, want)
 	}
 }
 
@@ -461,9 +463,10 @@ func TestLinkIfStaleSharedCallRefs(t *testing.T) {
 	// Simulate snapshots published before call-graph support: imports & file_edges exist, calls & call_edges do not.
 	run(t, db, `UPDATE file_contents SET calls = NULL`)
 	run(t, db, `DELETE FROM call_edges`)
+	run(t, db, `UPDATE snapshots SET graph_linked = 0`)
 
 	snaps, err := g.Stale(ctx)
-	if err != nil || len(snaps) != 2 || !snaps[0].NeedsCalls || !snaps[1].NeedsCalls {
+	if err != nil || len(snaps) != 2 {
 		t.Fatalf("Stale = %+v, %v", snaps, err)
 	}
 	for _, s := range snaps {
